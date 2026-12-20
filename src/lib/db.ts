@@ -47,7 +47,13 @@ function wrapLibsqlExecutor(executor: Client | Transaction, isRoot: Client): DbA
       };
     },
     async exec(sql: string): Promise<void> {
-      await executor.executeMultiple(sql);
+      const statements = sql
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const stmt of statements) {
+        await executor.execute(stmt);
+      }
     },
     async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
       if (executor !== isRoot) {
@@ -125,7 +131,6 @@ export function getDb(): Promise<DbAdapter> {
           authToken: tursoToken || undefined,
         });
         adapter = wrapLibsqlExecutor(client, client);
-        await adapter.exec("PRAGMA foreign_keys = ON;");
       } else {
         if (!fs.existsSync(DATA_DIR)) {
           fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -197,7 +202,7 @@ async function hasColumn(db: DbAdapter, table: string, col: string): Promise<boo
 }
 
 async function initSchema(db: DbAdapter) {
-  await db.exec(`
+  const schemaSql = `
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
@@ -454,7 +459,14 @@ async function initSchema(db: DbAdapter) {
       submitted_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
       FOREIGN KEY (submitted_by_user_id) REFERENCES users(id)
     );
-  `);
+  `;
+  const statements = schemaSql
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const stmt of statements) {
+    await db.prepare(stmt).run();
+  }
 }
 
 async function migrateExistingDb(db: DbAdapter) {
