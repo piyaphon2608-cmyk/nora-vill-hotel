@@ -216,3 +216,26 @@ export async function syncToGoogleSheets(userId?: number): Promise<{
     remoteResult: parsed,
   };
 }
+
+/**
+ * ซิงค์ข้อมูลไปยัง Google Spreadsheets อัตโนมัติหลังมีการเปลี่ยนแปลงข้อมูล
+ * ไม่โยน error ออกไปเพื่อไม่ให้กระทบการทำงานหลักของพนักงาน
+ */
+export async function triggerAutoSheetsSync(): Promise<void> {
+  try {
+    const { webhookUrl } = buildSheetsPayload();
+    if (
+      !webhookUrl ||
+      (webhookUrl.includes("docs.google.com/spreadsheets") &&
+        !webhookUrl.includes("script.google.com"))
+    ) {
+      return;
+    }
+    await Promise.race([
+      syncToGoogleSheets(),
+      new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+    ]);
+  } catch (err) {
+    console.warn("Auto Google Sheets sync skipped/failed:", err);
+  }
+}

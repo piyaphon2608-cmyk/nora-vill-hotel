@@ -2,6 +2,7 @@
 import { addAuditLog, ensureMasterFolioForBooking, getDb } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 function normalizePhone(phone: string): string {
   return phone.replace(/[\s\-()]/g, "");
@@ -249,6 +250,7 @@ export async function POST(req: NextRequest) {
       `BOOKING:${createdCodes.join(",")}`,
       `จอง ${guest_name} (${roomsCount} ห้อง x ${nights} คืน x ฿${ratePerNight} = ฿${grandTotalAmount})`
     );
+    await triggerAutoSheetsSync();
 
     return NextResponse.json(
       {
@@ -378,6 +380,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       addAuditLog(db, user.id, "GROUP_CHECK_IN", "GROUP", `Group Check-in จำนวน ${checkedInCount} ห้อง (${body.company || "-"})`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, checkedInCount });
     }
 
@@ -436,6 +439,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       addAuditLog(db, user.id, "GROUP_CHECK_OUT", "GROUP", `Group Check-out จำนวน ${bookingIds.length} ห้อง`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, checkedOutCount: bookingIds.length });
     }
 
@@ -592,6 +596,7 @@ export async function PATCH(req: NextRequest) {
         `BOOKING:${booking.booking_code}`,
         `ย้ายจากห้อง ${oldRoom?.room_number || "-"} ไปห้อง ${newRoom.room_number} (${reasonText})`
       );
+      await triggerAutoSheetsSync();
 
       return NextResponse.json({ ok: true, new_room_number: newRoom.room_number });
     }
@@ -788,6 +793,7 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
+    await triggerAutoSheetsSync();
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Update booking error:", err);
@@ -860,6 +866,7 @@ export async function DELETE(req: NextRequest) {
       "BOOKING",
       `ลบการจอง ${booking.booking_code} (${booking.guest_name})`
     );
+    await triggerAutoSheetsSync();
 
     return NextResponse.json({ ok: true });
   } catch (err) {

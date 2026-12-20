@@ -2,6 +2,7 @@
 import { addAuditLog, getDb } from "@/lib/db";
 import { getCurrentUser, requirePermission } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 export async function GET(req: NextRequest) {
   const db = getDb();
@@ -96,6 +97,7 @@ export async function POST(req: NextRequest) {
 
       db.prepare("UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1").run();
       addAuditLog(db, user.id, "BULK_CREATE_ROOMS", "ROOMS", `เพิ่มห้องพัก ${created} ห้อง (ข้ามซ้ำ ${skipped.length})`);
+      await triggerAutoSheetsSync();
 
       return NextResponse.json({ created, skipped }, { status: 201 });
     }
@@ -124,6 +126,7 @@ export async function POST(req: NextRequest) {
 
     db.prepare("UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1").run();
     addAuditLog(db, user.id, "CREATE_ROOM", `ROOM:${room_number}`, `เพิ่มห้อง ${room_number} ชั้น ${floor}`);
+    await triggerAutoSheetsSync();
 
     return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 });
   } catch (err) {
@@ -180,6 +183,7 @@ export async function PATCH(req: NextRequest) {
 
     db.prepare("UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1").run();
     addAuditLog(db, user.id, "UPDATE_ROOM", `ROOM_ID:${id}`, `แก้ไขห้อง ${room_number || id} สถานะ ${status || "-"}`);
+    await triggerAutoSheetsSync();
 
     return NextResponse.json({ ok: true });
   } catch (err) {
@@ -224,6 +228,7 @@ export async function DELETE(req: NextRequest) {
     db.prepare("DELETE FROM rooms WHERE id = ?").run(id);
     db.prepare("UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1").run();
     addAuditLog(db, user.id, "DELETE_ROOM", `ROOM:${room.room_number}`, `ลบห้องพัก ${room.room_number}`);
+    await triggerAutoSheetsSync();
 
     return NextResponse.json({ ok: true });
   } catch (err) {

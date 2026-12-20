@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { addAuditLog, getDb, getNextFolioNumber } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { getFolioCodeDef } from "@/lib/folioCodes";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 export async function GET(req: NextRequest) {
   const { error } = await requirePermission("folio:manage");
@@ -115,6 +116,7 @@ export async function POST(req: NextRequest) {
         );
 
       addAuditLog(db, user.id, "CREATE_SUB_FOLIO", `FOLIO:${folioNumber}`, `${label} สำหรับห้อง ${bk.room_number || "-"}`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ id: Number(res.lastInsertRowid), folio_number: folioNumber, folio_label: label }, { status: 201 });
     }
 
@@ -132,6 +134,7 @@ export async function POST(req: NextRequest) {
         .run(folioNumber, accountName, String(body.room_number || "ห้องประชุม/สถานที่"), String(body.remark || ""), user.id);
 
       addAuditLog(db, user.id, "CREATE_HOUSE_FOLIO", `FOLIO:${folioNumber}`, accountName);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ id: Number(res.lastInsertRowid), folio_number: folioNumber }, { status: 201 });
     }
 
@@ -208,6 +211,7 @@ export async function POST(req: NextRequest) {
         `FOLIO:${folio.folio_number}`,
         `${desc} = ${signedAmount} [${approvalStatus}] (${remark || "-"})`
       );
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, approval_status: approvalStatus }, { status: 201 });
     }
 
@@ -240,6 +244,7 @@ export async function POST(req: NextRequest) {
         folioId
       );
       addAuditLog(db, user.id, "CLOSE_FOLIO", `FOLIO:${folio.folio_number}`, `ปิด Folio (${folio.account_name}) ย้ายไปบันทึกประวัติ`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true });
     }
 
@@ -288,6 +293,7 @@ export async function POST(req: NextRequest) {
         `TX:${tx.id}`,
         `ย้าย ${tx.description} (฿${tx.amount}) จาก ${srcFolio?.folio_number} -> ${dstFolio.folio_number}`
       );
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true });
     }
 
@@ -322,6 +328,7 @@ export async function PATCH(req: NextRequest) {
       `TX:${tx_id}`,
       `${decision} โดย ${user.full_name}`
     );
+    await triggerAutoSheetsSync();
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถอนุมัติรายการได้" }, { status: 500 });

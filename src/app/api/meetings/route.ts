@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { addAuditLog, getDb } from "@/lib/db";
 import { getCurrentUser, requirePermission } from "@/lib/auth";
 import { hasPermission } from "@/lib/rbac";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 function isValidThaiPhone(phone: string): boolean {
   const clean = phone.replace(/[\s\-()]/g, "");
@@ -175,6 +176,7 @@ export async function POST(req: NextRequest) {
       `MEETING:${code}`,
       `จอง ${room.name} วันที่ ${event_date} (${slot})`
     );
+    await triggerAutoSheetsSync();
 
     return NextResponse.json(
       {
@@ -225,12 +227,14 @@ export async function PATCH(req: NextRequest) {
         Number(id)
       );
       addAuditLog(db, user.id, "UPDATE_MEETING_ROOM", `MEETING_ROOM:${id}`, `status=${status || "-"}`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true });
     }
 
     const { id, status } = body;
     db.prepare("UPDATE meeting_bookings SET status = ? WHERE id = ?").run(String(status), Number(id));
     addAuditLog(db, user.id, "UPDATE_MEETING_BOOKING", `MEETING_BOOKING:${id}`, `status=${status}`);
+    await triggerAutoSheetsSync();
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถอัปเดตข้อมูลได้" }, { status: 500 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requirePermission } from "@/lib/auth";
 import { addAuditLog, getDb } from "@/lib/db";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 const CUSTOMER_TABLES = [
   "folio_transactions",
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest) {
         : "ผู้ดูแลระบบล้างข้อมูลลูกค้าและรีเซ็ตสถานะห้องพักเป็น VC"
     );
 
+    await triggerAutoSheetsSync();
     return NextResponse.json({
       ok: true,
       message: "ลบข้อมูลลูกค้าและรีเซ็ตสถานะห้องพักเป็นว่างพร้อมขาย (VC) เรียบร้อยแล้ว",

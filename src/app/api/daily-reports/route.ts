@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addAuditLog, getDb } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 function getIsoWeekKey(isoDate: string): string {
   const d = new Date(isoDate + "T00:00:00");
@@ -105,6 +106,7 @@ export async function POST(req: NextRequest) {
       `ส่งรายงาน ${report_title} (${record_count || 0} รายการ)`
     );
 
+    await triggerAutoSheetsSync();
     return NextResponse.json({ id: Number(res.lastInsertRowid) }, { status: 201 });
   } catch (err) {
     console.error("Submit daily report error:", err);

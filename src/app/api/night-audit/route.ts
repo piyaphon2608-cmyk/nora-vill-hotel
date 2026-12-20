@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addAuditLog, ensureMasterFolioForBooking, getDb } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 export async function GET() {
   const { error } = await requirePermission("nightaudit:manage");
@@ -147,6 +148,7 @@ export async function POST(req: NextRequest) {
         );
       }
       addAuditLog(db, user.id, "NIGHT_AUDIT_POST", `ROOM:${bk.room_number}`, `Posting 4001 วันที่ ${businessDate}`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, postedCount: 1 });
     }
 
@@ -166,6 +168,7 @@ export async function POST(req: NextRequest) {
         }
       }
       addAuditLog(db, user.id, "NIGHT_AUDIT_POST_ALL", "ALL_ROOMS", `Posting 4001 จำนวน ${postedCount} ห้อง (${businessDate})`);
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, postedCount });
     }
 
@@ -187,6 +190,7 @@ export async function POST(req: NextRequest) {
         "BUSINESS_DATE",
         `ปิดรอบวันที่ ${businessDate} -> ${nextDate} (เปลี่ยน OC เป็น OD จำนวน ${odRes.changes} ห้อง)`
       );
+      await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, previousDate: businessDate, nextDate, changedToOd: Number(odRes.changes) });
     }
 
