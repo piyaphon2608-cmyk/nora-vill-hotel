@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import DashboardShell, { DashboardUser } from "@/components/DashboardShell";
 import { hasPermission } from "@/lib/rbac";
-import { CalendarCheck, Plus, CheckCircle, XCircle, Search, BedDouble, Edit3, X } from "lucide-react";
+import { CalendarCheck, Plus, CheckCircle, XCircle, Search, BedDouble, Edit3, X, Trash2 } from "lucide-react";
 
 interface Booking {
   id: number;
@@ -57,6 +57,7 @@ const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
 function BookingsContent({ user }: { user: DashboardUser }) {
   const canManage = hasPermission(user.role, "bookings:manage");
   const canAssignRoom = user.role === "ADMIN" || user.role === "MANAGER";
+  const isAdmin = user.role === "ADMIN";
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [rooms, setRooms] = useState<RoomOption[]>([]);
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
@@ -219,6 +220,14 @@ function BookingsContent({ user }: { user: DashboardUser }) {
       setEditErr(data.error || "ไม่สามารถบันทึกการแก้ไขได้");
     } else {
       setEditTarget(null);
+      load();
+    }
+  };
+
+  const deleteBooking = async (b: Booking) => {
+    if (!confirm(`ยืนยันการลบข้อมูลการจอง ${b.booking_code} (${b.guest_name})?`)) return;
+    const res = await fetch(`/api/bookings?id=${b.id}`, { method: "DELETE" });
+    if (res.ok) {
       load();
     }
   };
@@ -415,6 +424,15 @@ function BookingsContent({ user }: { user: DashboardUser }) {
                             className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <XCircle className="w-3.5 h-3.5" /> ยกเลิก
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            onClick={() => deleteBooking(b)}
+                            className="px-2.5 py-1 rounded-lg bg-red-50 border border-red-200 text-[#DC2626] text-xs font-semibold hover:bg-red-100 inline-flex items-center gap-1 cursor-pointer"
+                            title="ลบข้อมูลการจอง (เฉพาะผู้ดูแลระบบ)"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> ลบ
                           </button>
                         )}
                       </div>

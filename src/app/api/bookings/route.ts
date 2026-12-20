@@ -794,3 +794,76 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "ไม่สามารถอัปเดตสถานะการจองได้" }, { status: 500 });
   }
 }
+
+export async function DELETE(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) {
+    return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
+  }
+  if (user.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบข้อมูลการจองได้" },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const idParam = req.nextUrl.searchParams.get("id");
+    let id = idParam ? Number(idParam) : 0;
+    if (!id) {
+      const body = await req.json().catch(() => ({}));
+      id = Number(body?.id || 0);
+    }
+    if (!id) {
+      return NextResponse.json({ error: "ไม่พบรหัสการจองที่ต้องการลบ" }, { status: 400 });
+    }
+
+    const db = getDb();
+    const booking = db
+      .prepare("SELECT id, booking_code, room_id, status, guest_name FROM bookings WHERE id = ?")
+      .get(id) as
+      | { id: number; booking_code: string; room_id: number | null; status: string; guest_name: string }
+      | undefined;
+
+    if (!booking) {
+      return NextResponse.json({ error: "ไม่พบข้อมูลการจองที่ต้องการลบ" }, { status: 404 });
+    }
+
+    db.exec("BEGIN");
+    try {
+      const folios = db
+        .prepare("SELECT id FROM folios WHERE booking_id = ?")
+        .all(id) as { id: number }[];
+      for (const f of folios) {
+        db.prepare("DELETE FROM folio_transactions WHERE folio_id = ?").run(f.id);
+      }
+      db.prepare("DELETE FROM folios WHERE booking_id = ?").run(id);
+      db.prepare("DELETE FROM payments WHERE booking_id = ?").run(id);
+      db.prepare("DELETE FROM bookings WHERE id = ?").run(id);
+
+      if (booking.status === "CHECKED_IN" && booking.room_id) {
+        db.prepare("UPDATE rooms SET status = 'VC', notes = 'ห้องว่างพร้อมขาย' WHERE id = ?").run(
+          booking.room_id
+        );
+      }
+
+      db.exec("COMMIT");
+    } catch (innerErr) {
+      db.exec("ROLLBACK");
+      throw innerErr;
+    }
+
+    addAuditLog(
+      db,
+      user.id,
+      "DELETE_BOOKING",
+      "BOOKING",
+      `ลบการจอง ${booking.booking_code} (${booking.guest_name})`
+    );
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Delete booking error:", err);
+    return NextResponse.json({ error: "ไม่สามารถลบข้อมูลการจองได้" }, { status: 500 });
+  }
+}
