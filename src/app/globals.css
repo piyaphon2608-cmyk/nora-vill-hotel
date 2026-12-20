@@ -1,0 +1,13 @@
+﻿@import "tailwindcss";
+
+body {
+  background-color: #FAFAFA;
+  color: #1C1917;
+  font-family: "Noto Sans Thai", "Leelawadee UI", "Tahoma", system-ui, -apple-system, sans-serif;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

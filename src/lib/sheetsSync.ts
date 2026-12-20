@@ -1,0 +1,214 @@
+import { getDb, addAuditLog } from "./db";
+
+export interface SheetsSyncPayload {
+  syncedAt: string;
+  hotelName: string;
+  sheets: {
+    Rooms: Record<string, unknown>[];
+    Bookings: Record<string, unknown>[];
+    Folios: Record<string, unknown>[];
+    FolioTransactions: Record<string, unknown>[];
+    Meetings: Record<string, unknown>[];
+    DailyReports: Record<string, unknown>[];
+  };
+}
+
+export function buildSheetsPayload(): {
+  payload: SheetsSyncPayload;
+  webhookUrl: string;
+  spreadsheetUrl: string;
+  lastSyncedAt: string | null;
+} {
+  const db = getDb();
+
+  const settings = db
+    .prepare(
+      "SELECT hotel_name, google_sheets_url, google_spreadsheet_url, last_synced_at FROM hotel_settings WHERE id = 1"
+    )
+    .get() as
+    | {
+        hotel_name?: string;
+        google_sheets_url?: string;
+        google_spreadsheet_url?: string;
+        last_synced_at?: string;
+      }
+    | undefined;
+
+  const webhookUrl = (
+    settings?.google_sheets_url ||
+    process.env.GOOGLE_SHEETS_WEBHOOK_URL ||
+    ""
+  ).trim();
+
+  const spreadsheetUrl = (
+    settings?.google_spreadsheet_url ||
+    "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit"
+  ).trim();
+
+  const rooms = db
+    .prepare(
+      `SELECT r.id, r.room_number, r.floor, r.status, r.notes,
+              rt.name AS room_type, rt.base_price, rt.ovec_price
+       FROM rooms r
+       LEFT JOIN room_types rt ON r.room_type_id = rt.id
+       ORDER BY r.room_number ASC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const bookings = db
+    .prepare(
+      `SELECT b.id, b.booking_code, b.guest_name, b.guest_phone, b.company,
+              b.guest_category, b.room_count, b.adults, b.children,
+              b.check_in_date, b.check_out_date, b.nights,
+              b.total_amount, b.deposit_amount, b.status,
+              b.special_requests, b.created_at
+       FROM bookings b
+       ORDER BY b.id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const folios = db
+    .prepare(
+      `SELECT id, folio_number, folio_category, folio_label, booking_id,
+              account_name, room_number, status, total_charges, total_payments,
+              balance, created_at, closed_at
+       FROM folios
+       ORDER BY id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const folioTransactions = db
+    .prepare(
+      `SELECT ft.id, f.folio_number, ft.code, ft.description, ft.tx_type,
+              ft.amount, ft.remark, ft.approval_status, ft.business_date, ft.created_at
+       FROM folio_transactions ft
+       LEFT JOIN folios f ON ft.folio_id = f.id
+       ORDER BY ft.id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const meetings = db
+    .prepare(
+      `SELECT mb.id, mb.booking_code, mr.name AS meeting_room_name,
+              mb.organizer_name, mb.organizer_phone, mb.company,
+              mb.event_title, mb.event_date, mb.start_time, mb.end_time,
+              mb.attendees, mb.total_amount, mb.deposit_amount, mb.status, mb.created_at
+       FROM meeting_bookings mb
+       LEFT JOIN meeting_rooms mr ON mb.meeting_room_id = mr.id
+       ORDER BY mb.id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  const dailyReports = db
+    .prepare(
+      `SELECT id, report_type, report_date, submitted_by_name,
+              summary_text, created_at
+       FROM submitted_daily_reports
+       ORDER BY id DESC`
+    )
+    .all() as Record<string, unknown>[];
+
+  return {
+    payload: {
+      syncedAt: new Date().toISOString(),
+      hotelName: settings?.hotel_name || "โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง",
+      sheets: {
+        Rooms: rooms,
+        Bookings: bookings,
+        Folios: folios,
+        FolioTransactions: folioTransactions,
+        Meetings: meetings,
+        DailyReports: dailyReports,
+      },
+    },
+    webhookUrl,
+    spreadsheetUrl,
+    lastSyncedAt: settings?.last_synced_at || null,
+  };
+}
+
+export async function syncToGoogleSheets(userId?: number): Promise<{
+  ok: boolean;
+  message: string;
+  counts: Record<string, number>;
+  syncedAt: string;
+  remoteResult?: unknown;
+}> {
+  const db = getDb();
+  const { payload, webhookUrl } = buildSheetsPayload();
+
+  if (!webhookUrl) {
+    throw new Error(
+      "ยังไม่ได้ระบุ Google Apps Script Web App URL ในหน้าตั้งค่าระบบ"
+    );
+  }
+
+  if (
+    webhookUrl.includes("docs.google.com/spreadsheets") &&
+    !webhookUrl.includes("script.google.com")
+  ) {
+    throw new Error(
+      "URL ที่กรอกเป็นลิงก์ไฟล์ Google Sheets ไม่ใช่ลิงก์ Google Apps Script Web App (ต้องขึ้นต้นด้วย https://script.google.com/macros/s/...)"
+    );
+  }
+
+  const res = await fetch(webhookUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    redirect: "follow",
+  });
+
+  const text = await res.text();
+  let parsed: unknown = text;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    // Keep text response
+  }
+
+  if (!res.ok) {
+    throw new Error(`Google Apps Script ตอบกลับสถานะ ${res.status}: ${text.slice(0, 200)}`);
+  }
+
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "ok" in parsed &&
+    (parsed as { ok?: boolean }).ok === false
+  ) {
+    const errMsg = (parsed as { error?: string }).error || "เกิดข้อผิดพลาดจาก Google Apps Script";
+    throw new Error(errMsg);
+  }
+
+  db.prepare(
+    "UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1"
+  ).run();
+
+  if (userId) {
+    addAuditLog(
+      db,
+      userId,
+      "SYNC_GOOGLE_SHEETS",
+      "SYSTEM",
+      "ซิงค์ข้อมูลโรงแรมไปยัง Google Spreadsheets สำเร็จ"
+    );
+  }
+
+  const counts = {
+    Rooms: payload.sheets.Rooms.length,
+    Bookings: payload.sheets.Bookings.length,
+    Folios: payload.sheets.Folios.length,
+    FolioTransactions: payload.sheets.FolioTransactions.length,
+    Meetings: payload.sheets.Meetings.length,
+    DailyReports: payload.sheets.DailyReports.length,
+  };
+
+  return {
+    ok: true,
+    message: "ซิงค์ข้อมูลไปยัง Google Spreadsheets เรียบร้อยแล้ว",
+    counts,
+    syncedAt: new Date().toISOString(),
+    remoteResult: parsed,
+  };
+}
