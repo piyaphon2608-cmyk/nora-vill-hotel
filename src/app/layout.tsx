@@ -5,6 +5,11 @@ export const metadata: Metadata = {
   title: "โรงแรมโนราวิลล์ | วิทยาลัยเทคนิคพัทลุง - ระบบบริหารจัดการโรงแรม",
   description:
     "ระบบบริหารจัดการโรงแรมและจองห้องพักออนไลน์ โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง พร้อมระบบสิทธิ์บทบาทครบวงจร",
+  icons: {
+    icon: "/nora-vill-logo.png",
+    shortcut: "/nora-vill-logo.png",
+    apple: "/nora-vill-logo.png",
+  },
 };
 
 export default function RootLayout({
