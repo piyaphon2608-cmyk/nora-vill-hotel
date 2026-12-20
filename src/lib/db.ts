@@ -121,8 +121,9 @@ function wrapSqlite(db: DatabaseSync): DbAdapter {
 }
 
 let dbAdapterPromise: Promise<DbAdapter> | null = null;
+let lastSheetsRestoreMs = 0;
 
-export function getDb(): Promise<DbAdapter> {
+export async function getDb(): Promise<DbAdapter> {
   if (!dbAdapterPromise) {
     dbAdapterPromise = (async () => {
       let adapter: DbAdapter;
@@ -156,6 +157,7 @@ export function getDb(): Promise<DbAdapter> {
       await migrateExistingDb(adapter);
       if (!useTurso) {
         await restoreFromGoogleSheets(adapter);
+        lastSheetsRestoreMs = Date.now();
       }
       return adapter;
     })().catch((err) => {
@@ -163,7 +165,17 @@ export function getDb(): Promise<DbAdapter> {
       throw err;
     });
   }
-  return dbAdapterPromise;
+  const adapter = await dbAdapterPromise;
+  if (
+    process.env.VERCEL &&
+    !(process.env.TURSO_DATABASE_URL?.trim() &&
+      process.env.TURSO_AUTH_TOKEN?.trim().replace(/^['"]|['"]$/g, "").startsWith("eyJ")) &&
+    Date.now() - lastSheetsRestoreMs > 4000
+  ) {
+    lastSheetsRestoreMs = Date.now();
+    await restoreFromGoogleSheets(adapter);
+  }
+  return adapter;
 }
 
 export async function addAuditLog(

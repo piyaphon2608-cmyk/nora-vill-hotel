@@ -586,7 +586,7 @@ export async function triggerAutoSheetsSync(): Promise<void> {
     }
     await Promise.race([
       syncToGoogleSheets(),
-      new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+      new Promise<void>((resolve) => setTimeout(resolve, 8000)),
     ]);
   } catch (err) {
     console.warn("Auto Google Sheets sync skipped/failed:", err);
