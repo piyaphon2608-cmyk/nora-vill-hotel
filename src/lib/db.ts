@@ -3,6 +3,7 @@ import { createClient, type Client, type InValue, type Transaction } from "@libs
 import fs from "node:fs";
 import path from "node:path";
 import bcrypt from "bcryptjs";
+import { restoreFromGoogleSheets } from "./sheetsSync";
 
 const DATA_DIR = process.env.VERCEL
   ? path.join("/tmp", "noraville-data")
@@ -133,10 +134,11 @@ export function getDb(): Promise<DbAdapter> {
         .replace(/^['"]|['"]$/g, "")
         .replace(/^Bearer\s+/i, "")
         .trim();
-      if (tursoUrl) {
+      const useTurso = Boolean(tursoUrl && tursoToken && tursoToken.startsWith("eyJ"));
+      if (useTurso) {
         const client = createClient({
           url: tursoUrl,
-          authToken: tursoToken || undefined,
+          authToken: tursoToken,
         });
         adapter = wrapLibsqlExecutor(client, client);
       } else {
@@ -152,6 +154,9 @@ export function getDb(): Promise<DbAdapter> {
       await initSchema(adapter);
       await seedIfEmpty(adapter);
       await migrateExistingDb(adapter);
+      if (!useTurso) {
+        await restoreFromGoogleSheets(adapter);
+      }
       return adapter;
     })().catch((err) => {
       dbAdapterPromise = null;

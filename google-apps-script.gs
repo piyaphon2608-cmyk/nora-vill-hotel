@@ -1,38 +1,81 @@
 /**
- * Google Apps Script Webhook สำหรับระบบบริหารจัดการโรงแรมโนราวิลล์ (Nora Vill Hotel)
+ * Google Apps Script Webhook (อ่าน + เขียน 2 ทาง) สำหรับโรงแรมโนราวิลล์ (Nora Vill Hotel)
  * วิทยาลัยเทคนิคพัทลุง
  *
- * วิธีติดตั้ง:
- * 1. เปิดไฟล์ Google Spreadsheet ของโรงแรมโนราวิลล์:
+ * วิธีอัปเดตใน Google Sheets:
+ * 1. เปิดไฟล์ Google Spreadsheet:
  *    https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit
- * 2. ไปที่เมนู ส่วนขยาย (Extensions) > Apps Script
- * 3. ลบโค้ดเดิมทั้งหมด แล้ววางโค้ดไฟล์นี้ลงไปแทน จากนั้นกดบันทึก (Ctrl+S)
- * 4. กดปุ่ม ทำให้ใช้งานได้ (Deploy) > รายการใหม่ (New deployment)
- * 5. เลือกประเภทเป็น เว็บแอป (Web app)
- *    - ดำเนินการในชื่อ (Execute as): ฉัน (Me)
- *    - ผู้ที่มีสิทธิ์เข้าถึง (Who has access): ทุกคน (Anyone)
- * 6. กด "ทำให้ใช้งานได้" (Deploy) และอนุญาตสิทธิ์เข้าถึง Google Sheets
- * 7. คัดลอก Web app URL (https://script.google.com/macros/s/.../exec)
- *    ไปวางในหน้า "16. ตั้งค่าระบบ" ของเว็บ Nora Vill แล้วกดบันทึก + กดซิงค์ข้อมูลทันที
+ * 2. ไปที่ ส่วนขยาย (Extensions) > Apps Script
+ * 3. ลบโค้ดเดิมทั้งหมด แล้ววางโค้ดนี้ลงไปแทน จากนั้นกดบันทึก (Ctrl+S)
+ * 4. กดปุ่ม ทำให้ใช้งานได้ (Deploy) > จัดการการทำให้ใช้งานได้ (Manage deployments)
+ * 5. กดไอคอนรูปดินสอ (Edit) > เวอร์ชัน (Version) เลือก "เวอร์ชันใหม่" (New version) > กด ทำให้ใช้งานได้ (Deploy)
  */
 
 const SHEET_NAMES = [
+  "Users",
+  "Settings",
   "Rooms",
   "Bookings",
   "Folios",
   "FolioTransactions",
   "Meetings",
   "DailyReports",
+  "Housekeeping",
+  "Inspections",
+  "Maintenance",
+  "TraineeLogs",
 ];
 
-function doGet() {
-  return ContentService.createTextOutput(
-    JSON.stringify({
+function doGet(e) {
+  try {
+    const action = e && e.parameter ? e.parameter.action : "";
+    if (action === "export") {
+      const ss = SpreadsheetApp.getActiveSpreadsheet();
+      const result = {};
+      SHEET_NAMES.forEach(function (name) {
+        const sheet = ss.getSheetByName(name);
+        if (!sheet) {
+          result[name] = [];
+          return;
+        }
+        const values = sheet.getDataRange().getValues();
+        if (values.length < 2) {
+          result[name] = [];
+          return;
+        }
+        const headers = values[0];
+        const rows = [];
+        for (var i = 1; i < values.length; i++) {
+          var rowObj = {};
+          var hasVal = false;
+          for (var j = 0; j < headers.length; j++) {
+            var key = String(headers[j] || "").trim();
+            if (!key) continue;
+            var val = values[i][j];
+            if (val !== "" && val !== null && val !== undefined) hasVal = true;
+            if (val instanceof Date) {
+              val = Utilities.formatDate(val, Session.getScriptTimeZone(), "yyyy-MM-dd");
+            }
+            rowObj[key] = val;
+          }
+          if (hasVal) rows.push(rowObj);
+        }
+        result[name] = rows;
+      });
+      return jsonResponse({ ok: true, sheets: result });
+    }
+
+    return jsonResponse({
       ok: true,
-      service: "Nora Vill Hotel Google Sheets Sync Webhook",
+      service: "Nora Vill Hotel Google Sheets Sync Webhook (2-Way)",
       sheets: SHEET_NAMES,
-    })
-  ).setMimeType(ContentService.MimeType.JSON);
+    });
+  } catch (err) {
+    return jsonResponse({
+      ok: false,
+      error: err && err.message ? err.message : String(err),
+    });
+  }
 }
 
 function doPost(e) {
@@ -47,6 +90,7 @@ function doPost(e) {
     const updatedCounts = {};
 
     SHEET_NAMES.forEach(function (sheetName) {
+      if (!(sheetName in sheetsData)) return;
       const rows = Array.isArray(sheetsData[sheetName]) ? sheetsData[sheetName] : [];
       let sheet = ss.getSheetByName(sheetName);
       if (!sheet) {
@@ -77,7 +121,6 @@ function doPost(e) {
       updatedCounts[sheetName] = rows.length;
     });
 
-    // อัปเดตแผ่นสรุปเวลาซิงค์ล่าสุดในแท็บ _SyncInfo
     let infoSheet = ss.getSheetByName("_SyncInfo");
     if (!infoSheet) {
       infoSheet = ss.insertSheet("_SyncInfo");

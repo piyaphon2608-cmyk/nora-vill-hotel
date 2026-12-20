@@ -8,13 +8,19 @@ export async function GET() {
 
   try {
     const { payload, webhookUrl, spreadsheetUrl, lastSyncedAt } = await buildSheetsPayload();
+    const hasValidTurso = Boolean(
+      process.env.TURSO_DATABASE_URL?.trim() &&
+        process.env.TURSO_AUTH_TOKEN?.trim().replace(/^['"]|['"]$/g, "").startsWith("eyJ")
+    );
     return NextResponse.json({
       hasWebhook: Boolean(webhookUrl),
-      dbMode: process.env.TURSO_DATABASE_URL?.trim()
+      dbMode: hasValidTurso
         ? "TURSO_CLOUD"
-        : process.env.VERCEL
-          ? "VERCEL_TEMP_SQLITE"
-          : "LOCAL_SQLITE",
+        : webhookUrl && webhookUrl.includes("script.google.com")
+          ? "GOOGLE_SHEETS_SYNC"
+          : process.env.VERCEL
+            ? "VERCEL_TEMP_SQLITE"
+            : "LOCAL_SQLITE",
       google_sheets_url: webhookUrl,
       google_spreadsheet_url: spreadsheetUrl,
       last_synced_at: lastSyncedAt,

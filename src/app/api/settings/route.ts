@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { addAuditLog, getDb } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
+import { triggerAutoSheetsSync } from "@/lib/sheetsSync";
 
 export async function GET() {
   const { error } = await requirePermission("settings:manage");
@@ -57,6 +58,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     await addAuditLog(db, user.id, "UPDATE_SETTINGS", "SYSTEM", "อัปเดตการตั้งค่าโรงแรมและราคาห้องพัก");
+    await triggerAutoSheetsSync();
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถบันทึกการตั้งค่าได้" }, { status: 500 });

@@ -167,7 +167,7 @@ function SettingsContent({ user }: { user: { role: string } }) {
         {dbMode && (
           <div
             className={`mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-              dbMode === "TURSO_CLOUD"
+              dbMode === "TURSO_CLOUD" || dbMode === "GOOGLE_SHEETS_SYNC"
                 ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
                 : dbMode === "VERCEL_TEMP_SQLITE"
                   ? "bg-amber-50 text-amber-800 border border-amber-200"
@@ -177,9 +177,11 @@ function SettingsContent({ user }: { user: { role: string } }) {
             <span>
               {dbMode === "TURSO_CLOUD"
                 ? "ฐานข้อมูล: Turso Cloud (เก็บข้อมูลถาวร)"
-                : dbMode === "VERCEL_TEMP_SQLITE"
-                  ? "คำเตือน: ยังไม่ได้เชื่อม Turso Cloud — กำลังใช้ SQLite ชั่วคราว (/tmp) บน Vercel"
-                  : "ฐานข้อมูล: SQLite บนเครื่อง (Local)"}
+                : dbMode === "GOOGLE_SHEETS_SYNC"
+                  ? "ฐานข้อมูล: Google Spreadsheets (ซิงค์อัตโนมัติ 2 ทาง)"
+                  : dbMode === "VERCEL_TEMP_SQLITE"
+                    ? "คำเตือน: ยังไม่ได้ใส่ GOOGLE_SHEETS_WEBHOOK_URL ใน Vercel"
+                    : "ฐานข้อมูล: SQLite บนเครื่อง (Local)"}
             </span>
           </div>
         )}
