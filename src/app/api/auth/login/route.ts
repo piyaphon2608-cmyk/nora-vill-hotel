@@ -70,8 +70,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("Login error:", err);
+    const detail = err instanceof Error ? err.message : String(err);
     return NextResponse.json(
-      { error: "เกิดข้อผิดพลาดในการเข้าสู่ระบบ" },
+      { error: `เกิดข้อผิดพลาดในการเข้าสู่ระบบ (${detail})` },
       { status: 500 }
     );
   }

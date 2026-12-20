@@ -133,7 +133,10 @@ export function getDb(): Promise<DbAdapter> {
       await seedIfEmpty(adapter);
       await migrateExistingDb(adapter);
       return adapter;
-    })();
+    })().catch((err) => {
+      dbAdapterPromise = null;
+      throw err;
+    });
   }
   return dbAdapterPromise;
 }
