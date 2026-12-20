@@ -1,4 +1,4 @@
-import { getDb, addAuditLog, type DbAdapter } from "./db";
+import { getDb, addAuditLog, markSheetsSynced, type DbAdapter } from "./db";
 
 export interface SheetsSyncPayload {
   syncedAt: string;
@@ -174,14 +174,17 @@ export async function buildSheetsPayload(existingDb?: DbAdapter): Promise<{
   };
 }
 
-export async function syncToGoogleSheets(userId?: number): Promise<{
+export async function syncToGoogleSheets(
+  userId?: number,
+  existingDb?: DbAdapter
+): Promise<{
   ok: boolean;
   message: string;
   counts: Record<string, number>;
   syncedAt: string;
   remoteResult?: unknown;
 }> {
-  const db = await getDb();
+  const db = existingDb || (await getDb());
   const { payload, webhookUrl } = await buildSheetsPayload(db);
 
   if (!webhookUrl) {
@@ -574,9 +577,9 @@ export async function restoreFromGoogleSheets(db: DbAdapter): Promise<boolean> {
  * ซิงค์ข้อมูลไปยัง Google Spreadsheets อัตโนมัติหลังมีการเปลี่ยนแปลงข้อมูล
  * ไม่โยน error ออกไปเพื่อไม่ให้กระทบการทำงานหลักของพนักงาน
  */
-export async function triggerAutoSheetsSync(): Promise<void> {
+export async function triggerAutoSheetsSync(existingDb?: DbAdapter): Promise<void> {
   try {
-    const { webhookUrl } = await buildSheetsPayload();
+    const { webhookUrl } = await buildSheetsPayload(existingDb);
     if (
       !webhookUrl ||
       (webhookUrl.includes("docs.google.com/spreadsheets") &&
@@ -584,10 +587,12 @@ export async function triggerAutoSheetsSync(): Promise<void> {
     ) {
       return;
     }
+    markSheetsSynced();
     await Promise.race([
-      syncToGoogleSheets(),
-      new Promise<void>((resolve) => setTimeout(resolve, 8000)),
+      syncToGoogleSheets(undefined, existingDb),
+      new Promise<void>((resolve) => setTimeout(resolve, 9000)),
     ]);
+    markSheetsSynced();
   } catch (err) {
     console.warn("Auto Google Sheets sync skipped/failed:", err);
   }

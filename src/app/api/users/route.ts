@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
       );
 
     await addAuditLog(db, currentUser.id, "CREATE_USER", `USER:${username}`, `บทบาท: ${role}`);
-    await triggerAutoSheetsSync();
+    await triggerAutoSheetsSync(db);
     return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 });
   } catch (err) {
     console.error("Create user error:", err);
@@ -155,7 +155,7 @@ export async function PATCH(req: NextRequest) {
       await addAuditLog(db, currentUser.id, "UPDATE_USER", `USER_ID:${id}`, `แก้ไขข้อมูลบุคลากร ${full_name || username || id}`);
     }
 
-    await triggerAutoSheetsSync();
+    await triggerAutoSheetsSync(db);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Update user error:", err);
@@ -213,7 +213,7 @@ export async function DELETE(req: NextRequest) {
       `USER:${targetUser.username}`,
       `ลบบัญชี ${targetUser.full_name} (${targetUser.role})`
     );
-    await triggerAutoSheetsSync();
+    await triggerAutoSheetsSync(db);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

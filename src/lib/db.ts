@@ -123,6 +123,10 @@ function wrapSqlite(db: DatabaseSync): DbAdapter {
 let dbAdapterPromise: Promise<DbAdapter> | null = null;
 let lastSheetsRestoreMs = 0;
 
+export function markSheetsSynced() {
+  lastSheetsRestoreMs = Date.now();
+}
+
 export async function getDb(): Promise<DbAdapter> {
   if (!dbAdapterPromise) {
     dbAdapterPromise = (async () => {
@@ -170,10 +174,10 @@ export async function getDb(): Promise<DbAdapter> {
     process.env.VERCEL &&
     !(process.env.TURSO_DATABASE_URL?.trim() &&
       process.env.TURSO_AUTH_TOKEN?.trim().replace(/^['"]|['"]$/g, "").startsWith("eyJ")) &&
-    Date.now() - lastSheetsRestoreMs > 4000
+    Date.now() - lastSheetsRestoreMs > 15000
   ) {
-    lastSheetsRestoreMs = Date.now();
     await restoreFromGoogleSheets(adapter);
+    lastSheetsRestoreMs = Date.now();
   }
   return adapter;
 }
