@@ -19,7 +19,7 @@ export async function GET() {
     return NextResponse.json({ error: "กรุณาเข้าสู่ระบบ" }, { status: 401 });
   }
 
-  const db = getDb();
+  const db = await getDb();
   const baseSelect = `
     SELECT b.*,
            r.room_number,
@@ -33,8 +33,7 @@ export async function GET() {
   `;
 
   if (user.role === "GUEST") {
-    const bookings = db
-      .prepare(`${baseSelect} WHERE b.guest_user_id = ? ORDER BY b.created_at DESC`)
+    const bookings = await db.prepare(`${baseSelect} WHERE b.guest_user_id = ? ORDER BY b.created_at DESC`)
       .all(user.id);
     return NextResponse.json({ bookings });
   }
@@ -43,13 +42,12 @@ export async function GET() {
     return NextResponse.json({ error: "ไม่มีสิทธิ์ดูข้อมูลการจอง" }, { status: 403 });
   }
 
-  const bookings = db.prepare(`${baseSelect} ORDER BY b.created_at DESC`).all();
-  const settings = db.prepare("SELECT business_date FROM hotel_settings WHERE id = 1").get() as
+  const bookings = await db.prepare(`${baseSelect} ORDER BY b.created_at DESC`).all();
+  const settings = await db.prepare("SELECT business_date FROM hotel_settings WHERE id = 1").get() as
     | { business_date?: string }
     | undefined;
   const guestUsers = hasPermission(user.role, "guests:view")
-    ? db
-        .prepare(
+    ? await db.prepare(
           "SELECT id, username, full_name, phone, email, is_active, created_at FROM users WHERE role = 'GUEST' ORDER BY id DESC"
         )
         .all()
@@ -111,22 +109,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
+    const db = await getDb();
     const canAssignRoom = user?.role === "ADMIN" || user?.role === "MANAGER";
     let effectiveRoomTypeId = room_type_id ? Number(room_type_id) : null;
     const effectiveRoomId = canAssignRoom && room_id ? Number(room_id) : null;
 
     if (effectiveRoomId) {
-      const room = db
-        .prepare("SELECT id, room_type_id, status FROM rooms WHERE id = ?")
+      const room = await db.prepare("SELECT id, room_type_id, status FROM rooms WHERE id = ?")
         .get(effectiveRoomId) as { id: number; room_type_id: number; status: string } | undefined;
       if (!room) {
         return NextResponse.json({ error: "ไม่พบห้องพักที่เลือก" }, { status: 404 });
       }
       effectiveRoomTypeId = room.room_type_id;
 
-      const conflict = db
-        .prepare(
+      const conflict = await db.prepare(
           `SELECT id FROM bookings
            WHERE room_id = ?
              AND status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN')
@@ -141,16 +137,14 @@ export async function POST(req: NextRequest) {
       }
     } else if (effectiveRoomTypeId) {
       const totalOfType = (
-        db
-          .prepare(
+        await db.prepare(
             "SELECT COUNT(*) as c FROM rooms WHERE room_type_id = ? AND status NOT IN ('OOO', 'OOI', 'MAINTENANCE')"
           )
           .get(effectiveRoomTypeId) as { c: number }
       ).c;
 
       const bookedOfType = (
-        db
-          .prepare(
+        await db.prepare(
             `SELECT COUNT(*) as c FROM bookings b
              LEFT JOIN rooms r ON b.room_id = r.id
              WHERE COALESCE(b.room_type_id, r.room_type_id) = ?
@@ -169,8 +163,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const settings = db
-      .prepare("SELECT general_price, ovec_price FROM hotel_settings WHERE id = 1")
+    const settings = await db.prepare("SELECT general_price, ovec_price FROM hotel_settings WHERE id = 1")
       .get() as { general_price: number; ovec_price: number } | undefined;
 
     const custType = customer_type === "OVEC_TEACHER" ? "OVEC_TEACHER" : "GENERAL";
@@ -181,13 +174,13 @@ export async function POST(req: NextRequest) {
     const perRoomAmount = nights * ratePerNight;
     const grandTotalAmount = perRoomAmount * roomsCount;
 
-    const countRow = db.prepare("SELECT COUNT(*) as cnt FROM bookings").get() as { cnt: number };
+    const countRow = await db.prepare("SELECT COUNT(*) as cnt FROM bookings").get() as { cnt: number };
     const baseSeq = countRow.cnt + 1;
 
     const initialStatus =
       user && hasPermission(user.role, "bookings:manage") ? "CONFIRMED" : "PENDING";
 
-    const insertStmt = db.prepare(
+    const insertStmt = await db.prepare(
       `INSERT INTO bookings (
         booking_code, room_id, room_type_id, guest_user_id, guest_name, guest_phone, guest_email, company,
         customer_type, rate_per_night, check_in_date, check_out_date, num_guests, total_amount,
@@ -213,7 +206,7 @@ export async function POST(req: NextRequest) {
           ? `NV-${new Date().getFullYear()}-${String(baseSeq).padStart(4, "0")}-${i + 1}`
           : `NV-${new Date().getFullYear()}-${String(baseSeq).padStart(4, "0")}`;
 
-      const result = insertStmt.run(
+      const result = await insertStmt.run(
         code,
         i === 0 ? effectiveRoomId : null,
         effectiveRoomTypeId,
@@ -243,7 +236,7 @@ export async function POST(req: NextRequest) {
       createdCodes.push(code);
     }
 
-    addAuditLog(
+    await addAuditLog(
       db,
       user?.id ?? null,
       "CREATE_BOOKING",
@@ -279,7 +272,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const db = getDb();
+    const db = await getDb();
 
     // GROUP CHECK-IN
     if (body.action === "GROUP_CHECK_IN") {
@@ -299,8 +292,7 @@ export async function PATCH(req: NextRequest) {
 
       let checkedInCount = 0;
       for (const bId of bookingIds) {
-        const bk = db
-          .prepare("SELECT b.*, r.room_number FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id WHERE b.id = ?")
+        const bk = await db.prepare("SELECT b.*, r.room_number FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id WHERE b.id = ?")
           .get(bId) as
           | {
               id: number;
@@ -318,7 +310,7 @@ export async function PATCH(req: NextRequest) {
         if (!bk || !bk.room_id) continue;
 
         const effectiveName = primaryName || bk.guest_name;
-        db.prepare(
+        await db.prepare(
           `UPDATE bookings
            SET status = 'CHECKED_IN',
                guest_name = COALESCE(?, guest_name),
@@ -342,7 +334,7 @@ export async function PATCH(req: NextRequest) {
           bk.id
         );
 
-        const masterFolioId = ensureMasterFolioForBooking(
+        const masterFolioId = await ensureMasterFolioForBooking(
           db,
           bk.id,
           effectiveName,
@@ -351,13 +343,12 @@ export async function PATCH(req: NextRequest) {
         );
         const depAmt = Number(bk.deposit_amount || 0);
         if (depAmt > 0) {
-          const alreadyDep = db
-            .prepare("SELECT id FROM folio_transactions WHERE folio_id = ? AND code = '2001'")
+          const alreadyDep = await db.prepare("SELECT id FROM folio_transactions WHERE folio_id = ? AND code = '2001'")
             .get(masterFolioId);
           if (!alreadyDep) {
             const methodLabel =
               bk.deposit_method === "TRANSFER" ? "โอนเงิน (Transfer)" : "เงินสด (Cash payment)";
-            db.prepare(
+            await db.prepare(
               `INSERT INTO folio_transactions (
                 folio_id, tx_date, tx_time, code, description, remark, amount,
                 approval_status, posted_by_user_id, posted_by_name
@@ -373,13 +364,13 @@ export async function PATCH(req: NextRequest) {
             );
           }
         }
-        db.prepare("UPDATE rooms SET status = 'OC', notes = 'ลูกค้าเข้าพักแล้ว (OC)' WHERE id = ?").run(
+        await db.prepare("UPDATE rooms SET status = 'OC', notes = 'ลูกค้าเข้าพักแล้ว (OC)' WHERE id = ?").run(
           bk.room_id
         );
         checkedInCount++;
       }
 
-      addAuditLog(db, user.id, "GROUP_CHECK_IN", "GROUP", `Group Check-in จำนวน ${checkedInCount} ห้อง (${body.company || "-"})`);
+      await addAuditLog(db, user.id, "GROUP_CHECK_IN", "GROUP", `Group Check-in จำนวน ${checkedInCount} ห้อง (${body.company || "-"})`);
       await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, checkedInCount });
     }
@@ -396,15 +387,12 @@ export async function PATCH(req: NextRequest) {
 
       // Verify zero balance on ALL folios of ALL selected rooms first
       for (const bId of bookingIds) {
-        const bk = db
-          .prepare("SELECT b.booking_code, r.room_number FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id WHERE b.id = ?")
+        const bk = await db.prepare("SELECT b.booking_code, r.room_number FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id WHERE b.id = ?")
           .get(bId) as { booking_code: string; room_number: string | null } | undefined;
-        const folios = db
-          .prepare("SELECT id, folio_number, folio_label FROM folios WHERE booking_id = ?")
+        const folios = await db.prepare("SELECT id, folio_number, folio_label FROM folios WHERE booking_id = ?")
           .all(bId) as Array<{ id: number; folio_number: string; folio_label: string }>;
         for (const f of folios) {
-          const balRow = db
-            .prepare(
+          const balRow = await db.prepare(
               "SELECT COALESCE(SUM(amount), 0) as bal FROM folio_transactions WHERE folio_id = ? AND approval_status = 'APPROVED'"
             )
             .get(f.id) as { bal: number };
@@ -421,24 +409,24 @@ export async function PATCH(req: NextRequest) {
       }
 
       for (const bId of bookingIds) {
-        const bk = db.prepare("SELECT room_id FROM bookings WHERE id = ?").get(bId) as
+        const bk = await db.prepare("SELECT room_id FROM bookings WHERE id = ?").get(bId) as
           | { room_id: number | null }
           | undefined;
-        db.prepare("UPDATE bookings SET status = 'CHECKED_OUT' WHERE id = ?").run(bId);
-        db.prepare(
+        await db.prepare("UPDATE bookings SET status = 'CHECKED_OUT' WHERE id = ?").run(bId);
+        await db.prepare(
           "UPDATE folios SET is_closed = 1, closed_at = datetime('now', 'localtime') WHERE booking_id = ?"
         ).run(bId);
         if (bk?.room_id) {
-          db.prepare(
+          await db.prepare(
             "UPDATE rooms SET status = 'VD', notes = 'ลูกค้าเช็คเอาท์แล้ว รอทำความสะอาด (VD)' WHERE id = ?"
           ).run(bk.room_id);
-          db.prepare(
+          await db.prepare(
             "INSERT INTO housekeeping_logs (room_id, priority, status, notes) VALUES (?, 'URGENT', 'PENDING', 'เช็คเอาท์กรุ๊ป (VD) รอทำความสะอาด')"
           ).run(bk.room_id);
         }
       }
 
-      addAuditLog(db, user.id, "GROUP_CHECK_OUT", "GROUP", `Group Check-out จำนวน ${bookingIds.length} ห้อง`);
+      await addAuditLog(db, user.id, "GROUP_CHECK_OUT", "GROUP", `Group Check-out จำนวน ${bookingIds.length} ห้อง`);
       await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true, checkedOutCount: bookingIds.length });
     }
@@ -469,8 +457,7 @@ export async function PATCH(req: NextRequest) {
     if (!id) {
       return NextResponse.json({ error: "ข้อมูลไม่ครบถ้วน" }, { status: 400 });
     }
-    const booking = db
-      .prepare(
+    const booking = await db.prepare(
         `SELECT b.*, r.room_number
          FROM bookings b
          LEFT JOIN rooms r ON b.room_id = r.id
@@ -521,8 +508,7 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "กรุณาเลือกห้องปลายทางที่ต่างจากห้องเดิม" }, { status: 400 });
       }
 
-      const newRoom = db
-        .prepare("SELECT id, room_number, status FROM rooms WHERE id = ?")
+      const newRoom = await db.prepare("SELECT id, room_number, status FROM rooms WHERE id = ?")
         .get(newRoomId) as { id: number; room_number: string; status: string } | undefined;
       if (!newRoom) {
         return NextResponse.json({ error: "ไม่พบห้องพักปลายทาง" }, { status: 404 });
@@ -534,8 +520,7 @@ export async function PATCH(req: NextRequest) {
         );
       }
 
-      const conflict = db
-        .prepare(
+      const conflict = await db.prepare(
           `SELECT id, booking_code FROM bookings
            WHERE room_id = ? AND id != ?
              AND status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN')
@@ -553,7 +538,7 @@ export async function PATCH(req: NextRequest) {
       }
 
       const oldRoom = booking.room_id
-        ? (db.prepare("SELECT id, room_number FROM rooms WHERE id = ?").get(booking.room_id) as
+        ? (await db.prepare("SELECT id, room_number FROM rooms WHERE id = ?").get(booking.room_id) as
             | { id: number; room_number: string }
             | undefined)
         : undefined;
@@ -561,16 +546,16 @@ export async function PATCH(req: NextRequest) {
       const reasonText = String(transfer_reason || "ห้องพักมีปัญหา/แจ้งซ่อม").trim();
       const nextOldStatus = old_room_status === "VD" ? "VD" : "OOO";
 
-      db.prepare("UPDATE bookings SET room_id = ? WHERE id = ?").run(newRoomId, booking.id);
+      await db.prepare("UPDATE bookings SET room_id = ? WHERE id = ?").run(newRoomId, booking.id);
 
       if (oldRoom) {
-        db.prepare("UPDATE rooms SET status = ?, notes = ? WHERE id = ?").run(
+        await db.prepare("UPDATE rooms SET status = ?, notes = ? WHERE id = ?").run(
           nextOldStatus,
           `ย้ายลูกค้าไปห้อง ${newRoom.room_number}: ${reasonText}`,
           oldRoom.id
         );
         if (nextOldStatus === "OOO") {
-          db.prepare(
+          await db.prepare(
             `INSERT INTO maintenance_tasks (room_id, reported_by_user_id, title, description, urgency, status)
              VALUES (?, ?, ?, ?, 'URGENT', 'PENDING')`
           ).run(
@@ -583,13 +568,13 @@ export async function PATCH(req: NextRequest) {
       }
 
       const newStatus = booking.status === "CHECKED_IN" ? "OC" : "VC";
-      db.prepare("UPDATE rooms SET status = ?, notes = ? WHERE id = ?").run(
+      await db.prepare("UPDATE rooms SET status = ?, notes = ? WHERE id = ?").run(
         newStatus,
         oldRoom ? `ย้ายมาจากห้อง ${oldRoom.room_number}` : "จัดสรรห้องเข้าพัก",
         newRoomId
       );
 
-      addAuditLog(
+      await addAuditLog(
         db,
         user.id,
         "TRANSFER_ROOM",
@@ -611,8 +596,7 @@ export async function PATCH(req: NextRequest) {
         );
       }
       const nextRoomId = Number(room_id);
-      const conflict = db
-        .prepare(
+      const conflict = await db.prepare(
           `SELECT id, booking_code FROM bookings
            WHERE room_id = ? AND id != ?
              AND status IN ('PENDING', 'CONFIRMED', 'CHECKED_IN')
@@ -629,8 +613,8 @@ export async function PATCH(req: NextRequest) {
         );
       }
       targetRoomId = nextRoomId;
-      db.prepare("UPDATE bookings SET room_id = ? WHERE id = ?").run(targetRoomId, booking.id);
-      addAuditLog(db, user.id, "ASSIGN_ROOM", `BOOKING:${booking.booking_code}`, `กำหนดห้อง ID ${targetRoomId}`);
+      await db.prepare("UPDATE bookings SET room_id = ? WHERE id = ?").run(targetRoomId, booking.id);
+      await addAuditLog(db, user.id, "ASSIGN_ROOM", `BOOKING:${booking.booking_code}`, `กำหนดห้อง ID ${targetRoomId}`);
     }
 
     const namesArr: string[] | null = Array.isArray(guest_names)
@@ -653,7 +637,7 @@ export async function PATCH(req: NextRequest) {
       if (guest_phone && String(guest_phone).trim() !== "" && !isValidThaiPhone(String(guest_phone))) {
         return NextResponse.json({ error: "รูปแบบเบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
       }
-      db.prepare(
+      await db.prepare(
         `UPDATE bookings
          SET guest_name = COALESCE(?, guest_name),
              guest_names_json = COALESCE(?, guest_names_json),
@@ -691,12 +675,12 @@ export async function PATCH(req: NextRequest) {
       );
 
       if (effectiveGuestName) {
-        db.prepare("UPDATE folios SET account_name = ? WHERE booking_id = ? AND folio_label = 'Master'").run(
+        await db.prepare("UPDATE folios SET account_name = ? WHERE booking_id = ? AND folio_label = 'Master'").run(
           String(effectiveGuestName).trim(),
           booking.id
         );
       }
-      addAuditLog(db, user.id, "UPDATE_BOOKING", `BOOKING:${booking.booking_code}`, "แก้ไขข้อมูลผู้เข้าพัก/การจอง/มัดจำ");
+      await addAuditLog(db, user.id, "UPDATE_BOOKING", `BOOKING:${booking.booking_code}`, "แก้ไขข้อมูลผู้เข้าพัก/การจอง/มัดจำ");
     }
 
     if (status) {
@@ -708,13 +692,11 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (status === "CHECKED_OUT") {
-        const folios = db
-          .prepare("SELECT id, folio_number, folio_label FROM folios WHERE booking_id = ?")
+        const folios = await db.prepare("SELECT id, folio_number, folio_label FROM folios WHERE booking_id = ?")
           .all(booking.id) as Array<{ id: number; folio_number: string; folio_label: string }>;
 
         for (const f of folios) {
-          const balRow = db
-            .prepare(
+          const balRow = await db.prepare(
               "SELECT COALESCE(SUM(amount), 0) as bal FROM folio_transactions WHERE folio_id = ? AND approval_status = 'APPROVED'"
             )
             .get(f.id) as { bal: number };
@@ -730,17 +712,17 @@ export async function PATCH(req: NextRequest) {
         }
       }
 
-      db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(String(status), booking.id);
-      addAuditLog(db, user.id, "UPDATE_BOOKING_STATUS", `BOOKING:${booking.booking_code}`, `เปลี่ยนสถานะเป็น ${status}`);
+      await db.prepare("UPDATE bookings SET status = ? WHERE id = ?").run(String(status), booking.id);
+      await addAuditLog(db, user.id, "UPDATE_BOOKING_STATUS", `BOOKING:${booking.booking_code}`, `เปลี่ยนสถานะเป็น ${status}`);
 
       if (status === "CHECKED_IN" && targetRoomId) {
-        const rm = db.prepare("SELECT room_number FROM rooms WHERE id = ?").get(targetRoomId) as
+        const rm = await db.prepare("SELECT room_number FROM rooms WHERE id = ?").get(targetRoomId) as
           | { room_number: string }
           | undefined;
-        const freshBk = db.prepare("SELECT guest_name FROM bookings WHERE id = ?").get(booking.id) as {
+        const freshBk = await db.prepare("SELECT guest_name FROM bookings WHERE id = ?").get(booking.id) as {
           guest_name: string;
         };
-        const masterFolioId = ensureMasterFolioForBooking(
+        const masterFolioId = await ensureMasterFolioForBooking(
           db,
           booking.id,
           freshBk?.guest_name || booking.guest_name,
@@ -751,14 +733,13 @@ export async function PATCH(req: NextRequest) {
         // Auto-post reservation deposit (2001) into Master Folio if present and not yet posted
         const depAmt = Number(booking.deposit_amount || 0);
         if (depAmt > 0) {
-          const alreadyDep = db
-            .prepare("SELECT id FROM folio_transactions WHERE folio_id = ? AND code = '2001'")
+          const alreadyDep = await db.prepare("SELECT id FROM folio_transactions WHERE folio_id = ? AND code = '2001'")
             .get(masterFolioId);
           if (!alreadyDep) {
             const methodLabel =
               booking.deposit_method === "TRANSFER" ? "โอนเงิน (Transfer)" : "เงินสด (Cash payment)";
             const rem = `ช่องทาง: ${methodLabel}${booking.deposit_remark ? ` — ${booking.deposit_remark}` : ""}`;
-            db.prepare(
+            await db.prepare(
               `INSERT INTO folio_transactions (
                 folio_id, tx_date, tx_time, code, description, remark, amount,
                 approval_status, posted_by_user_id, posted_by_name
@@ -775,18 +756,18 @@ export async function PATCH(req: NextRequest) {
           }
         }
 
-        db.prepare("UPDATE rooms SET status = 'OC', notes = 'ลูกค้าเข้าพักแล้ว (OC)' WHERE id = ?").run(
+        await db.prepare("UPDATE rooms SET status = 'OC', notes = 'ลูกค้าเข้าพักแล้ว (OC)' WHERE id = ?").run(
           targetRoomId
         );
       } else if (status === "CHECKED_OUT") {
-        db.prepare(
+        await db.prepare(
           "UPDATE folios SET is_closed = 1, closed_at = datetime('now', 'localtime') WHERE booking_id = ?"
         ).run(booking.id);
         if (targetRoomId) {
-          db.prepare(
+          await db.prepare(
             "UPDATE rooms SET status = 'VD', notes = 'ลูกค้าเช็คเอาท์แล้ว รอทำความสะอาด (VD)' WHERE id = ?"
           ).run(targetRoomId);
-          db.prepare(
+          await db.prepare(
             "INSERT INTO housekeeping_logs (room_id, priority, status, notes) VALUES (?, 'URGENT', 'PENDING', 'เช็คเอาท์แล้ว (VD) รอทำความสะอาด')"
           ).run(targetRoomId);
         }
@@ -824,9 +805,8 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบรหัสการจองที่ต้องการลบ" }, { status: 400 });
     }
 
-    const db = getDb();
-    const booking = db
-      .prepare("SELECT id, booking_code, room_id, status, guest_name FROM bookings WHERE id = ?")
+    const db = await getDb();
+    const booking = await db.prepare("SELECT id, booking_code, room_id, status, guest_name FROM bookings WHERE id = ?")
       .get(id) as
       | { id: number; booking_code: string; room_id: number | null; status: string; guest_name: string }
       | undefined;
@@ -835,31 +815,25 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบข้อมูลการจองที่ต้องการลบ" }, { status: 404 });
     }
 
-    db.exec("BEGIN");
-    try {
-      const folios = db
-        .prepare("SELECT id FROM folios WHERE booking_id = ?")
-        .all(id) as { id: number }[];
+    await db.transaction(async (tx) => {
+      const folios = (await tx.prepare("SELECT id FROM folios WHERE booking_id = ?").all(id)) as {
+        id: number;
+      }[];
       for (const f of folios) {
-        db.prepare("DELETE FROM folio_transactions WHERE folio_id = ?").run(f.id);
+        await tx.prepare("DELETE FROM folio_transactions WHERE folio_id = ?").run(f.id);
       }
-      db.prepare("DELETE FROM folios WHERE booking_id = ?").run(id);
-      db.prepare("DELETE FROM payments WHERE booking_id = ?").run(id);
-      db.prepare("DELETE FROM bookings WHERE id = ?").run(id);
+      await tx.prepare("DELETE FROM folios WHERE booking_id = ?").run(id);
+      await tx.prepare("DELETE FROM payments WHERE booking_id = ?").run(id);
+      await tx.prepare("DELETE FROM bookings WHERE id = ?").run(id);
 
       if (booking.status === "CHECKED_IN" && booking.room_id) {
-        db.prepare("UPDATE rooms SET status = 'VC', notes = 'ห้องว่างพร้อมขาย' WHERE id = ?").run(
+        await tx.prepare("UPDATE rooms SET status = 'VC', notes = 'ห้องว่างพร้อมขาย' WHERE id = ?").run(
           booking.room_id
         );
       }
+    });
 
-      db.exec("COMMIT");
-    } catch (innerErr) {
-      db.exec("ROLLBACK");
-      throw innerErr;
-    }
-
-    addAuditLog(
+    await addAuditLog(
       db,
       user.id,
       "DELETE_BOOKING",

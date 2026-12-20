@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   const category = searchParams.get("category");
   const scope = searchParams.get("scope") || "active";
 
-  const db = getDb();
+  const db = await getDb();
   const conditions: string[] = [];
   const params: unknown[] = [];
 
@@ -27,8 +27,7 @@ export async function GET(req: NextRequest) {
   }
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const folios = db
-    .prepare(
+  const folios = await db.prepare(
       `SELECT f.*, b.booking_code, b.check_in_date, b.check_out_date, b.rate_per_night,
               b.status as booking_status, b.guest_name, b.guest_names_json, b.company,
               b.special_requests, r.room_number as current_room_number
@@ -44,16 +43,20 @@ export async function GET(req: NextRequest) {
     "SELECT * FROM folio_transactions WHERE folio_id = ? ORDER BY tx_date ASC, tx_time ASC, id ASC"
   );
 
-  const enriched = folios.map((f) => {
-    const transactions = txStmt.all(f.id) as Array<{ amount: number; approval_status?: string }>;
-    const balance = transactions
-      .filter((t) => (t.approval_status || "APPROVED") === "APPROVED")
-      .reduce((s, t) => s + Number(t.amount || 0), 0);
-    return { ...f, transactions, balance };
-  });
+  const enriched = await Promise.all(
+    folios.map(async (f) => {
+      const transactions = (await txStmt.all(f.id)) as Array<{
+        amount: number;
+        approval_status?: string;
+      }>;
+      const balance = transactions
+        .filter((t) => (t.approval_status || "APPROVED") === "APPROVED")
+        .reduce((s, t) => s + Number(t.amount || 0), 0);
+      return { ...f, transactions, balance };
+    })
+  );
 
-  const pendingApprovals = db
-    .prepare(
+  const pendingApprovals = await db.prepare(
       `SELECT ft.*, f.folio_number, f.folio_label, f.room_number, f.account_name
        FROM folio_transactions ft
        JOIN folios f ON ft.folio_id = f.id
@@ -71,15 +74,14 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const db = getDb();
+    const db = await getDb();
 
     if (body.action === "CREATE_SUB_FOLIO") {
       const bookingId = Number(body.booking_id);
       if (!bookingId) {
         return NextResponse.json({ error: "ไม่พบรหัสการจอง" }, { status: 400 });
       }
-      const bk = db
-        .prepare(
+      const bk = await db.prepare(
           `SELECT b.id, b.guest_name, r.room_number
            FROM bookings b LEFT JOIN rooms r ON b.room_id = r.id
            WHERE b.id = ?`
@@ -91,17 +93,15 @@ export async function POST(req: NextRequest) {
       }
 
       const subCount = (
-        db
-          .prepare("SELECT COUNT(*) as c FROM folios WHERE booking_id = ? AND folio_label != 'Master'")
+        await db.prepare("SELECT COUNT(*) as c FROM folios WHERE booking_id = ? AND folio_label != 'Master'")
           .get(bookingId) as { c: number }
       ).c;
 
       const letter = String.fromCharCode(65 + subCount);
       const label = `Sub #${letter}`;
-      const folioNumber = getNextFolioNumber(db);
+      const folioNumber = await getNextFolioNumber(db);
 
-      const res = db
-        .prepare(
+      const res = await db.prepare(
           `INSERT INTO folios (folio_number, folio_category, folio_label, booking_id, account_name, room_number, remark, created_by_user_id)
            VALUES (?, 'GUEST', ?, ?, ?, ?, ?, ?)`
         )
@@ -115,7 +115,7 @@ export async function POST(req: NextRequest) {
           user.id
         );
 
-      addAuditLog(db, user.id, "CREATE_SUB_FOLIO", `FOLIO:${folioNumber}`, `${label} สำหรับห้อง ${bk.room_number || "-"}`);
+      await addAuditLog(db, user.id, "CREATE_SUB_FOLIO", `FOLIO:${folioNumber}`, `${label} สำหรับห้อง ${bk.room_number || "-"}`);
       await triggerAutoSheetsSync();
       return NextResponse.json({ id: Number(res.lastInsertRowid), folio_number: folioNumber, folio_label: label }, { status: 201 });
     }
@@ -125,15 +125,14 @@ export async function POST(req: NextRequest) {
       if (!accountName) {
         return NextResponse.json({ error: "กรุณาระบุชื่อบัญชี / ผู้ใช้บริการ" }, { status: 400 });
       }
-      const folioNumber = getNextFolioNumber(db);
-      const res = db
-        .prepare(
+      const folioNumber = await getNextFolioNumber(db);
+      const res = await db.prepare(
           `INSERT INTO folios (folio_number, folio_category, folio_label, booking_id, account_name, room_number, remark, created_by_user_id)
            VALUES (?, 'HOUSE', 'House', NULL, ?, ?, ?, ?)`
         )
         .run(folioNumber, accountName, String(body.room_number || "ห้องประชุม/สถานที่"), String(body.remark || ""), user.id);
 
-      addAuditLog(db, user.id, "CREATE_HOUSE_FOLIO", `FOLIO:${folioNumber}`, accountName);
+      await addAuditLog(db, user.id, "CREATE_HOUSE_FOLIO", `FOLIO:${folioNumber}`, accountName);
       await triggerAutoSheetsSync();
       return NextResponse.json({ id: Number(res.lastInsertRowid), folio_number: folioNumber }, { status: 201 });
     }
@@ -145,8 +144,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "กรุณากรอกรหัสรายการและจำนวนเงินให้ถูกต้อง" }, { status: 400 });
       }
 
-      const folio = db
-        .prepare("SELECT id, folio_number, room_number FROM folios WHERE id = ?")
+      const folio = await db.prepare("SELECT id, folio_number, room_number FROM folios WHERE id = ?")
         .get(Number(folio_id)) as { id: number; folio_number: string; room_number: string } | undefined;
       if (!folio) {
         return NextResponse.json({ error: "ไม่พบ Folio" }, { status: 404 });
@@ -166,7 +164,7 @@ export async function POST(req: NextRequest) {
         isSpecialCode && (user.role === "RECEPTIONIST" || user.role === "TRAINEE");
       const approvalStatus = needsApproval ? "PENDING_APPROVAL" : "APPROVED";
 
-      db.prepare(
+      await db.prepare(
         `INSERT INTO folio_transactions (
           folio_id, tx_date, tx_time, code, description, remark, amount,
           approval_status, posted_by_user_id, posted_by_name
@@ -185,7 +183,7 @@ export async function POST(req: NextRequest) {
       );
 
       if (needsApproval) {
-        db.prepare(
+        await db.prepare(
           `INSERT INTO system_notifications (target_roles, title, message, created_by_name)
            VALUES ('FRONT_OFFICE_MANAGER,ADMIN,SUPPORT', ?, ?, ?)`
         ).run(
@@ -194,7 +192,7 @@ export async function POST(req: NextRequest) {
           user.full_name
         );
       } else if (isSpecialCode && user.role === "NIGHT_AUDIT") {
-        db.prepare(
+        await db.prepare(
           `INSERT INTO system_notifications (target_roles, title, message, created_by_name)
            VALUES ('FRONT_OFFICE_MANAGER,SUPPORT,ADMIN', ?, ?, ?)`
         ).run(
@@ -204,7 +202,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      addAuditLog(
+      await addAuditLog(
         db,
         user.id,
         "POST_FOLIO_TX",
@@ -220,15 +218,14 @@ export async function POST(req: NextRequest) {
       if (!folioId) {
         return NextResponse.json({ error: "ไม่พบรหัส Folio" }, { status: 400 });
       }
-      const folio = db.prepare("SELECT id, folio_number, account_name FROM folios WHERE id = ?").get(folioId) as
+      const folio = await db.prepare("SELECT id, folio_number, account_name FROM folios WHERE id = ?").get(folioId) as
         | { id: number; folio_number: string; account_name: string }
         | undefined;
       if (!folio) {
         return NextResponse.json({ error: "ไม่พบ Folio" }, { status: 404 });
       }
 
-      const balRow = db
-        .prepare(
+      const balRow = await db.prepare(
           "SELECT COALESCE(SUM(amount), 0) as bal FROM folio_transactions WHERE folio_id = ? AND approval_status = 'APPROVED'"
         )
         .get(folioId) as { bal: number };
@@ -240,10 +237,10 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      db.prepare("UPDATE folios SET is_closed = 1, closed_at = datetime('now', 'localtime') WHERE id = ?").run(
+      await db.prepare("UPDATE folios SET is_closed = 1, closed_at = datetime('now', 'localtime') WHERE id = ?").run(
         folioId
       );
-      addAuditLog(db, user.id, "CLOSE_FOLIO", `FOLIO:${folio.folio_number}`, `ปิด Folio (${folio.account_name}) ย้ายไปบันทึกประวัติ`);
+      await addAuditLog(db, user.id, "CLOSE_FOLIO", `FOLIO:${folio.folio_number}`, `ปิด Folio (${folio.account_name}) ย้ายไปบันทึกประวัติ`);
       await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true });
     }
@@ -254,8 +251,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "กรุณาเลือกรายการและ Folio ปลายทาง" }, { status: 400 });
       }
 
-      const tx = db
-        .prepare("SELECT * FROM folio_transactions WHERE id = ?")
+      const tx = await db.prepare("SELECT * FROM folio_transactions WHERE id = ?")
         .get(Number(tx_id)) as
         | { id: number; folio_id: number; description: string; remark: string; amount: number }
         | undefined;
@@ -263,11 +259,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "ไม่พบรายการค่าใช้จ่าย" }, { status: 404 });
       }
 
-      const srcFolio = db
-        .prepare("SELECT folio_number, room_number FROM folios WHERE id = ?")
+      const srcFolio = await db.prepare("SELECT folio_number, room_number FROM folios WHERE id = ?")
         .get(tx.folio_id) as { folio_number: string; room_number: string } | undefined;
-      const dstFolio = db
-        .prepare("SELECT id, folio_number, room_number FROM folios WHERE id = ?")
+      const dstFolio = await db.prepare("SELECT id, folio_number, room_number FROM folios WHERE id = ?")
         .get(Number(target_folio_id)) as
         | { id: number; folio_number: string; room_number: string }
         | undefined;
@@ -280,13 +274,13 @@ export async function POST(req: NextRequest) {
         ? `${tx.remark} (ย้ายจากห้อง ${srcFolio?.room_number || srcFolio?.folio_number})`
         : `ย้ายจากห้อง ${srcFolio?.room_number || srcFolio?.folio_number}`;
 
-      db.prepare("UPDATE folio_transactions SET folio_id = ?, remark = ? WHERE id = ?").run(
+      await db.prepare("UPDATE folio_transactions SET folio_id = ?, remark = ? WHERE id = ?").run(
         dstFolio.id,
         newRemark,
         tx.id
       );
 
-      addAuditLog(
+      await addAuditLog(
         db,
         user.id,
         "TRANSFER_FOLIO_TX",
@@ -314,14 +308,14 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "ข้อมูลการอนุมัติไม่ถูกต้อง" }, { status: 400 });
     }
 
-    const db = getDb();
-    db.prepare(
+    const db = await getDb();
+    await db.prepare(
       `UPDATE folio_transactions
        SET approval_status = ?, approved_by_user_id = ?, approved_by_name = ?
        WHERE id = ?`
     ).run(decision, user.id, user.full_name, Number(tx_id));
 
-    addAuditLog(
+    await addAuditLog(
       db,
       user.id,
       "FOLIO_APPROVAL",

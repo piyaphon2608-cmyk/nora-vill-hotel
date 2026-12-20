@@ -7,7 +7,7 @@ export async function GET() {
   if (error) return error;
 
   try {
-    const { payload, webhookUrl, spreadsheetUrl, lastSyncedAt } = buildSheetsPayload();
+    const { payload, webhookUrl, spreadsheetUrl, lastSyncedAt } = await buildSheetsPayload();
     return NextResponse.json({
       hasWebhook: Boolean(webhookUrl),
       google_sheets_url: webhookUrl,

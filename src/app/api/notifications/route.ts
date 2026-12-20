@@ -8,9 +8,8 @@ export async function GET() {
     return NextResponse.json({ notifications: [] }, { status: 401 });
   }
 
-  const db = getDb();
-  const all = db
-    .prepare(
+  const db = await getDb();
+  const all = await db.prepare(
       "SELECT * FROM system_notifications WHERE is_read = 0 ORDER BY id DESC LIMIT 20"
     )
     .all() as Array<{
@@ -40,11 +39,11 @@ export async function PATCH(req: NextRequest) {
   }
 
   const { id } = await req.json();
-  const db = getDb();
+  const db = await getDb();
   if (id) {
-    db.prepare("UPDATE system_notifications SET is_read = 1 WHERE id = ?").run(Number(id));
+    await db.prepare("UPDATE system_notifications SET is_read = 1 WHERE id = ?").run(Number(id));
   } else {
-    db.prepare("UPDATE system_notifications SET is_read = 1").run();
+    await db.prepare("UPDATE system_notifications SET is_read = 1").run();
   }
   return NextResponse.json({ ok: true });
 }

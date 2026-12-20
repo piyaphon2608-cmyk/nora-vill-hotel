@@ -14,9 +14,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const user = db
-      .prepare("SELECT * FROM users WHERE username = ?")
+    const db = await getDb();
+    const user = await db.prepare("SELECT * FROM users WHERE username = ?")
       .get(String(username).trim()) as
       | {
           id: number;

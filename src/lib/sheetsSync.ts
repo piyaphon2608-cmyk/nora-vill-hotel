@@ -13,19 +13,19 @@ export interface SheetsSyncPayload {
   };
 }
 
-export function buildSheetsPayload(): {
+export async function buildSheetsPayload(): Promise<{
   payload: SheetsSyncPayload;
   webhookUrl: string;
   spreadsheetUrl: string;
   lastSyncedAt: string | null;
-} {
-  const db = getDb();
+}> {
+  const db = await getDb();
 
-  const settings = db
+  const settings = (await db
     .prepare(
       "SELECT hotel_name, google_sheets_url, google_spreadsheet_url, last_synced_at FROM hotel_settings WHERE id = 1"
     )
-    .get() as
+    .get()) as
     | {
         hotel_name?: string;
         google_sheets_url?: string;
@@ -45,7 +45,7 @@ export function buildSheetsPayload(): {
     "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit"
   ).trim();
 
-  const rooms = db
+  const rooms = (await db
     .prepare(
       `SELECT r.id, r.room_number, r.floor, r.status, r.notes,
               rt.name AS room_type, rt.base_price, rt.ovec_price
@@ -53,9 +53,9 @@ export function buildSheetsPayload(): {
        LEFT JOIN room_types rt ON r.room_type_id = rt.id
        ORDER BY r.room_number ASC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
-  const bookings = db
+  const bookings = (await db
     .prepare(
       `SELECT b.id, b.booking_code, b.guest_name, b.guest_phone, b.company,
               b.customer_type, b.num_guests, r.room_number, rt.name AS room_type,
@@ -67,9 +67,9 @@ export function buildSheetsPayload(): {
        LEFT JOIN room_types rt ON b.room_type_id = rt.id
        ORDER BY b.id DESC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
-  const folios = db
+  const folios = (await db
     .prepare(
       `SELECT f.id, f.folio_number, f.folio_category, f.folio_label, f.booking_id,
               f.account_name, f.room_number, f.remark, f.is_closed,
@@ -78,9 +78,9 @@ export function buildSheetsPayload(): {
        FROM folios f
        ORDER BY f.id DESC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
-  const folioTransactions = db
+  const folioTransactions = (await db
     .prepare(
       `SELECT ft.id, f.folio_number, ft.tx_date, ft.tx_time, ft.code,
               ft.description, ft.amount, ft.remark, ft.approval_status,
@@ -89,9 +89,9 @@ export function buildSheetsPayload(): {
        LEFT JOIN folios f ON ft.folio_id = f.id
        ORDER BY ft.id DESC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
-  const meetings = db
+  const meetings = (await db
     .prepare(
       `SELECT mb.id, mb.booking_code, mr.name AS meeting_room_name,
               mb.organizer_name, mb.organizer_phone, mb.company, mb.organization,
@@ -101,16 +101,16 @@ export function buildSheetsPayload(): {
        LEFT JOIN meeting_rooms mr ON mb.meeting_room_id = mr.id
        ORDER BY mb.id DESC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
-  const dailyReports = db
+  const dailyReports = (await db
     .prepare(
       `SELECT id, report_type, report_title, report_date, record_count,
               total_amount, submitted_by_name, notes, submitted_at
        FROM submitted_daily_reports
        ORDER BY id DESC`
     )
-    .all() as Record<string, unknown>[];
+    .all()) as Record<string, unknown>[];
 
   return {
     payload: {
@@ -138,8 +138,8 @@ export async function syncToGoogleSheets(userId?: number): Promise<{
   syncedAt: string;
   remoteResult?: unknown;
 }> {
-  const db = getDb();
-  const { payload, webhookUrl } = buildSheetsPayload();
+  const db = await getDb();
+  const { payload, webhookUrl } = await buildSheetsPayload();
 
   if (!webhookUrl) {
     throw new Error(
@@ -185,12 +185,12 @@ export async function syncToGoogleSheets(userId?: number): Promise<{
     throw new Error(errMsg);
   }
 
-  db.prepare(
+  await db.prepare(
     "UPDATE hotel_settings SET last_synced_at = datetime('now', 'localtime') WHERE id = 1"
   ).run();
 
   if (userId) {
-    addAuditLog(
+    await addAuditLog(
       db,
       userId,
       "SYNC_GOOGLE_SHEETS",
@@ -223,7 +223,7 @@ export async function syncToGoogleSheets(userId?: number): Promise<{
  */
 export async function triggerAutoSheetsSync(): Promise<void> {
   try {
-    const { webhookUrl } = buildSheetsPayload();
+    const { webhookUrl } = await buildSheetsPayload();
     if (
       !webhookUrl ||
       (webhookUrl.includes("docs.google.com/spreadsheets") &&

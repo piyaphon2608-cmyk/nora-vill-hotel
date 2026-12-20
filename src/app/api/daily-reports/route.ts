@@ -17,9 +17,8 @@ export async function GET() {
   const { error } = await requirePermission("dashboard:view");
   if (error) return error;
 
-  const db = getDb();
-  const reports = db
-    .prepare(
+  const db = await getDb();
+  const reports = await db.prepare(
       `SELECT id, report_type, report_title, report_date, record_count, total_amount,
               notes, submitted_by_name, submitted_at
        FROM submitted_daily_reports
@@ -78,9 +77,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ข้อมูลรายงานไม่ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    const res = db
-      .prepare(
+    const db = await getDb();
+    const res = await db.prepare(
         `INSERT INTO submitted_daily_reports (
           report_type, report_title, report_date, record_count, total_amount,
           summary_json, notes, submitted_by_user_id, submitted_by_name
@@ -98,7 +96,7 @@ export async function POST(req: NextRequest) {
         user.full_name
       );
 
-    addAuditLog(
+    await addAuditLog(
       db,
       user.id,
       "SUBMIT_DAILY_REPORT",

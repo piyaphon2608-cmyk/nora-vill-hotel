@@ -6,9 +6,8 @@ export async function GET() {
   const { error } = await requirePermission("housekeeping:view");
   if (error) return error;
 
-  const db = getDb();
-  const logs = db
-    .prepare(
+  const db = await getDb();
+  const logs = await db.prepare(
       `SELECT h.*, r.room_number, r.floor, r.status as room_status, rt.name as room_type_name,
               u.full_name as assigned_name
        FROM housekeeping_logs h
@@ -19,8 +18,7 @@ export async function GET() {
     )
     .all();
 
-  const rooms = db
-    .prepare(
+  const rooms = await db.prepare(
       `SELECT r.*, rt.name as room_type_name
        FROM rooms r
        JOIN room_types rt ON r.room_type_id = rt.id
@@ -28,8 +26,7 @@ export async function GET() {
     )
     .all();
 
-  const staff = db
-    .prepare("SELECT id, full_name FROM users WHERE role IN ('HOUSEKEEPING', 'TRAINEE', 'ADMIN', 'MANAGER') AND is_active = 1")
+  const staff = await db.prepare("SELECT id, full_name FROM users WHERE role IN ('HOUSEKEEPING', 'TRAINEE', 'ADMIN', 'MANAGER') AND is_active = 1")
     .all();
 
   return NextResponse.json({ logs, rooms, staff });
@@ -44,8 +41,8 @@ export async function POST(req: NextRequest) {
     if (!room_id) {
       return NextResponse.json({ error: "กรุณาเลือกห้องพัก" }, { status: 400 });
     }
-    const db = getDb();
-    db.prepare(
+    const db = await getDb();
+    await db.prepare(
       `INSERT INTO housekeeping_logs (room_id, assigned_to_user_id, priority, status, notes)
        VALUES (?, ?, ?, 'PENDING', ?)`
     ).run(
@@ -54,7 +51,7 @@ export async function POST(req: NextRequest) {
       priority === "URGENT" ? "URGENT" : "NORMAL",
       String(notes || "มอบหมายงานทำความสะอาด")
     );
-    addAuditLog(db, user.id, "ASSIGN_HOUSEKEEPING", `ROOM_ID:${room_id}`, `ระดับ: ${priority || "NORMAL"}`);
+    await addAuditLog(db, user.id, "ASSIGN_HOUSEKEEPING", `ROOM_ID:${room_id}`, `ระดับ: ${priority || "NORMAL"}`);
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถมอบหมายงานได้" }, { status: 500 });
@@ -71,15 +68,15 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "ข้อมูลไม่ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    db.prepare("UPDATE rooms SET status = ?, notes = COALESCE(?, notes) WHERE id = ?").run(
+    const db = await getDb();
+    await db.prepare("UPDATE rooms SET status = ?, notes = COALESCE(?, notes) WHERE id = ?").run(
       String(room_status),
       notes !== undefined ? String(notes) : null,
       Number(room_id)
     );
 
     if (log_id) {
-      db.prepare(
+      await db.prepare(
         `UPDATE housekeeping_logs
          SET status = ?, priority = COALESCE(?, priority), assigned_to_user_id = ?, notes = COALESCE(?, notes),
              updated_at = datetime('now', 'localtime')
@@ -92,7 +89,7 @@ export async function PATCH(req: NextRequest) {
         Number(log_id)
       );
     } else {
-      db.prepare(
+      await db.prepare(
         `INSERT INTO housekeeping_logs (room_id, assigned_to_user_id, priority, status, notes)
          VALUES (?, ?, ?, ?, ?)`
       ).run(
@@ -104,7 +101,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    addAuditLog(db, user.id, "UPDATE_HOUSEKEEPING", `ROOM_ID:${room_id}`, `สถานะห้อง: ${room_status}`);
+    await addAuditLog(db, user.id, "UPDATE_HOUSEKEEPING", `ROOM_ID:${room_id}`, `สถานะห้อง: ${room_status}`);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Housekeeping update error:", err);

@@ -10,14 +10,13 @@ function isValidThaiPhone(phone: string): boolean {
 }
 
 export async function GET() {
-  const db = getDb();
-  const meetingRooms = db.prepare("SELECT * FROM meeting_rooms ORDER BY id ASC").all();
+  const db = await getDb();
+  const meetingRooms = await db.prepare("SELECT * FROM meeting_rooms ORDER BY id ASC").all();
   const user = await getCurrentUser();
 
   const meetingBookings =
     user && (hasPermission(user.role, "meeting:book") || hasPermission(user.role, "meeting:manage"))
-      ? db
-          .prepare(
+      ? await db.prepare(
             `SELECT mb.*, mr.name as meeting_room_name, mr.floor
              FROM meeting_bookings mb
              JOIN meeting_rooms mr ON mb.meeting_room_id = mr.id
@@ -33,7 +32,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await getCurrentUser();
     const body = await req.json();
-    const db = getDb();
+    const db = await getDb();
 
     if (body.action === "CREATE_ROOM") {
       const { user: mgr, error } = await requirePermission("meeting:manage");
@@ -43,8 +42,7 @@ export async function POST(req: NextRequest) {
       if (!name) {
         return NextResponse.json({ error: "กรุณาระบุชื่อห้องประชุม" }, { status: 400 });
       }
-      const res = db
-        .prepare(
+      const res = await db.prepare(
           `INSERT INTO meeting_rooms (name, floor, capacity, half_day_price, full_day_price, equipment, status, notes)
            VALUES (?, ?, ?, ?, ?, ?, 'AVAILABLE', ?)`
         )
@@ -57,7 +55,7 @@ export async function POST(req: NextRequest) {
           String(equipment || ""),
           String(notes || "")
         );
-      addAuditLog(db, mgr.id, "CREATE_MEETING_ROOM", `MEETING_ROOM:${name}`, `ความจุ ${capacity || 40} ท่าน`);
+      await addAuditLog(db, mgr.id, "CREATE_MEETING_ROOM", `MEETING_ROOM:${name}`, `ความจุ ${capacity || 40} ท่าน`);
       return NextResponse.json({ id: Number(res.lastInsertRowid) }, { status: 201 });
     }
 
@@ -91,8 +89,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const room = db
-      .prepare("SELECT * FROM meeting_rooms WHERE id = ?")
+    const room = await db.prepare("SELECT * FROM meeting_rooms WHERE id = ?")
       .get(Number(meeting_room_id)) as
       | { id: number; name: string; half_day_price: number; full_day_price: number; status: string }
       | undefined;
@@ -109,8 +106,7 @@ export async function POST(req: NextRequest) {
       : "FULL_DAY";
 
     // Check overlap on the same date
-    const existing = db
-      .prepare(
+    const existing = await db.prepare(
         `SELECT time_slot, booking_code FROM meeting_bookings
          WHERE meeting_room_id = ? AND event_date = ? AND status IN ('PENDING', 'CONFIRMED')`
       )
@@ -129,7 +125,7 @@ export async function POST(req: NextRequest) {
     }
 
     const totalAmount = slot === "FULL_DAY" ? room.full_day_price : room.half_day_price;
-    const countRow = db.prepare("SELECT COUNT(*) as cnt FROM meeting_bookings").get() as {
+    const countRow = await db.prepare("SELECT COUNT(*) as cnt FROM meeting_bookings").get() as {
       cnt: number;
     };
     const code = `MT-${new Date().getFullYear()}-${String(countRow.cnt + 1).padStart(4, "0")}`;
@@ -137,8 +133,7 @@ export async function POST(req: NextRequest) {
       user && hasPermission(user.role, "meeting:manage") ? "CONFIRMED" : "PENDING";
 
     const depAmt = Number(deposit_amount || 0);
-    const result = db
-      .prepare(
+    const result = await db.prepare(
         `INSERT INTO meeting_bookings (
           booking_code, meeting_room_id, organizer_name, organizer_phone, organization, company,
           event_title, event_date, time_slot, attendees, total_amount, status, notes,
@@ -169,7 +164,7 @@ export async function POST(req: NextRequest) {
         user?.id ?? null
       );
 
-    addAuditLog(
+    await addAuditLog(
       db,
       user?.id ?? null,
       "CREATE_MEETING_BOOKING",
@@ -199,12 +194,12 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const db = getDb();
+    const db = await getDb();
 
     if (body.type === "ROOM") {
       const { id, name, floor, capacity, half_day_price, full_day_price, equipment, status, notes } =
         body;
-      db.prepare(
+      await db.prepare(
         `UPDATE meeting_rooms
          SET name = COALESCE(?, name),
              floor = COALESCE(?, floor),
@@ -226,14 +221,14 @@ export async function PATCH(req: NextRequest) {
         notes ?? null,
         Number(id)
       );
-      addAuditLog(db, user.id, "UPDATE_MEETING_ROOM", `MEETING_ROOM:${id}`, `status=${status || "-"}`);
+      await addAuditLog(db, user.id, "UPDATE_MEETING_ROOM", `MEETING_ROOM:${id}`, `status=${status || "-"}`);
       await triggerAutoSheetsSync();
       return NextResponse.json({ ok: true });
     }
 
     const { id, status } = body;
-    db.prepare("UPDATE meeting_bookings SET status = ? WHERE id = ?").run(String(status), Number(id));
-    addAuditLog(db, user.id, "UPDATE_MEETING_BOOKING", `MEETING_BOOKING:${id}`, `status=${status}`);
+    await db.prepare("UPDATE meeting_bookings SET status = ? WHERE id = ?").run(String(status), Number(id));
+    await addAuditLog(db, user.id, "UPDATE_MEETING_BOOKING", `MEETING_BOOKING:${id}`, `status=${status}`);
     await triggerAutoSheetsSync();
     return NextResponse.json({ ok: true });
   } catch {

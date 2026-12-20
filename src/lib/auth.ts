@@ -59,12 +59,12 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
     const userId = Number(payload.sub);
     if (!userId) return null;
 
-    const db = getDb();
-    const row = db
+    const db = await getDb();
+    const row = (await db
       .prepare(
         "SELECT id, username, full_name, role, department, email, phone, is_active FROM users WHERE id = ?"
       )
-      .get(userId) as (SessionUser & { is_active: number }) | undefined;
+      .get(userId)) as (SessionUser & { is_active: number }) | undefined;
 
     if (!row || row.is_active !== 1) return null;
     return {

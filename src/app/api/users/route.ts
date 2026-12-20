@@ -8,10 +8,9 @@ export async function GET() {
   const { user: currentUser, error } = await requirePermission("users:manage");
   if (error) return error;
 
-  const db = getDb();
+  const db = await getDb();
   const isAdmin = currentUser.role === "ADMIN";
-  const users = db
-    .prepare(
+  const users = await db.prepare(
       `SELECT id, username, ${isAdmin ? "password_plain," : ""} full_name, role, department, email, phone, is_active, created_at
        FROM users ORDER BY id ASC`
     )
@@ -37,15 +36,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const exists = db.prepare("SELECT id FROM users WHERE username = ?").get(String(username).trim());
+    const db = await getDb();
+    const exists = await db.prepare("SELECT id FROM users WHERE username = ?").get(String(username).trim());
     if (exists) {
       return NextResponse.json({ error: "ชื่อผู้ใช้นี้มีอยู่แล้ว" }, { status: 409 });
     }
 
     const hash = await bcrypt.hash(String(password), 10);
-    const result = db
-      .prepare(
+    const result = await db.prepare(
         `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
@@ -60,7 +58,7 @@ export async function POST(req: NextRequest) {
         String(phone || "")
       );
 
-    addAuditLog(db, currentUser.id, "CREATE_USER", `USER:${username}`, `บทบาท: ${role}`);
+    await addAuditLog(db, currentUser.id, "CREATE_USER", `USER:${username}`, `บทบาท: ${role}`);
     return NextResponse.json({ id: Number(result.lastInsertRowid) }, { status: 201 });
   } catch (err) {
     console.error("Create user error:", err);
@@ -92,9 +90,8 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "ไม่สามารถระงับบัญชีของตนเองได้" }, { status: 400 });
     }
 
-    const db = getDb();
-    const targetUser = db
-      .prepare("SELECT id, role FROM users WHERE id = ?")
+    const db = await getDb();
+    const targetUser = await db.prepare("SELECT id, role FROM users WHERE id = ?")
       .get(Number(id)) as { id: number; role: Role } | undefined;
 
     if (!targetUser) {
@@ -116,15 +113,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (username) {
-      const dup = db
-        .prepare("SELECT id FROM users WHERE username = ? AND id != ?")
+      const dup = await db.prepare("SELECT id FROM users WHERE username = ? AND id != ?")
         .get(String(username).trim(), Number(id));
       if (dup) {
         return NextResponse.json({ error: "ชื่อผู้ใช้นี้ซ้ำกับบัญชีอื่น" }, { status: 409 });
       }
     }
 
-    db.prepare(
+    await db.prepare(
       `UPDATE users
        SET username = COALESCE(?, username),
            full_name = COALESCE(?, full_name),
@@ -147,14 +143,14 @@ export async function PATCH(req: NextRequest) {
 
     if (new_password && String(new_password).trim().length >= 4) {
       const hash = await bcrypt.hash(String(new_password).trim(), 10);
-      db.prepare("UPDATE users SET password_hash = ?, password_plain = ? WHERE id = ?").run(
+      await db.prepare("UPDATE users SET password_hash = ?, password_plain = ? WHERE id = ?").run(
         hash,
         String(new_password).trim(),
         Number(id)
       );
-      addAuditLog(db, currentUser.id, "UPDATE_USER_PASSWORD", `USER_ID:${id}`, "แก้ไขข้อมูล/รหัสผ่านบุคลากร");
+      await addAuditLog(db, currentUser.id, "UPDATE_USER_PASSWORD", `USER_ID:${id}`, "แก้ไขข้อมูล/รหัสผ่านบุคลากร");
     } else {
-      addAuditLog(db, currentUser.id, "UPDATE_USER", `USER_ID:${id}`, `แก้ไขข้อมูลบุคลากร ${full_name || username || id}`);
+      await addAuditLog(db, currentUser.id, "UPDATE_USER", `USER_ID:${id}`, `แก้ไขข้อมูลบุคลากร ${full_name || username || id}`);
     }
 
     return NextResponse.json({ ok: true });
@@ -179,9 +175,8 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "ไม่สามารถลบบัญชีของตนเองได้" }, { status: 400 });
     }
 
-    const db = getDb();
-    const targetUser = db
-      .prepare("SELECT id, username, full_name, role FROM users WHERE id = ?")
+    const db = await getDb();
+    const targetUser = await db.prepare("SELECT id, username, full_name, role FROM users WHERE id = ?")
       .get(id) as { id: number; username: string; full_name: string; role: Role } | undefined;
 
     if (!targetUser) {
@@ -196,19 +191,19 @@ export async function DELETE(req: NextRequest) {
     }
 
     // Clear nullable foreign-key references before deleting the user
-    db.prepare("UPDATE bookings SET created_by_user_id = NULL WHERE created_by_user_id = ?").run(id);
-    db.prepare("UPDATE bookings SET guest_user_id = NULL WHERE guest_user_id = ?").run(id);
-    db.prepare("UPDATE payments SET recorded_by_user_id = NULL WHERE recorded_by_user_id = ?").run(id);
-    db.prepare("UPDATE housekeeping_logs SET assigned_to_user_id = NULL WHERE assigned_to_user_id = ?").run(id);
-    db.prepare("UPDATE room_inspections SET inspector_user_id = NULL WHERE inspector_user_id = ?").run(id);
-    db.prepare("UPDATE maintenance_tasks SET reported_by_user_id = NULL WHERE reported_by_user_id = ?").run(id);
-    db.prepare("UPDATE maintenance_tasks SET assigned_to_user_id = NULL WHERE assigned_to_user_id = ?").run(id);
-    db.prepare("UPDATE trainee_logs SET advisor_user_id = NULL WHERE advisor_user_id = ?").run(id);
-    db.prepare("DELETE FROM trainee_logs WHERE trainee_user_id = ?").run(id);
-    db.prepare("UPDATE audit_logs SET user_id = NULL WHERE user_id = ?").run(id);
+    await db.prepare("UPDATE bookings SET created_by_user_id = NULL WHERE created_by_user_id = ?").run(id);
+    await db.prepare("UPDATE bookings SET guest_user_id = NULL WHERE guest_user_id = ?").run(id);
+    await db.prepare("UPDATE payments SET recorded_by_user_id = NULL WHERE recorded_by_user_id = ?").run(id);
+    await db.prepare("UPDATE housekeeping_logs SET assigned_to_user_id = NULL WHERE assigned_to_user_id = ?").run(id);
+    await db.prepare("UPDATE room_inspections SET inspector_user_id = NULL WHERE inspector_user_id = ?").run(id);
+    await db.prepare("UPDATE maintenance_tasks SET reported_by_user_id = NULL WHERE reported_by_user_id = ?").run(id);
+    await db.prepare("UPDATE maintenance_tasks SET assigned_to_user_id = NULL WHERE assigned_to_user_id = ?").run(id);
+    await db.prepare("UPDATE trainee_logs SET advisor_user_id = NULL WHERE advisor_user_id = ?").run(id);
+    await db.prepare("DELETE FROM trainee_logs WHERE trainee_user_id = ?").run(id);
+    await db.prepare("UPDATE audit_logs SET user_id = NULL WHERE user_id = ?").run(id);
 
-    db.prepare("DELETE FROM users WHERE id = ?").run(id);
-    addAuditLog(
+    await db.prepare("DELETE FROM users WHERE id = ?").run(id);
+    await addAuditLog(
       db,
       currentUser.id,
       "DELETE_USER",

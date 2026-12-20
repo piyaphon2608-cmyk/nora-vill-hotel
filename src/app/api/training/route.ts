@@ -6,7 +6,7 @@ export async function GET() {
   const { user, error } = await requirePermission("training:view");
   if (error) return error;
 
-  const db = getDb();
+  const db = await getDb();
   const baseQuery = `
     SELECT t.*, tu.full_name as trainee_name, tu.username as trainee_username,
            au.full_name as advisor_name
@@ -17,8 +17,8 @@ export async function GET() {
 
   const logs =
     user.role === "TRAINEE"
-      ? db.prepare(`${baseQuery} WHERE t.trainee_user_id = ? ORDER BY t.shift_date DESC, t.id DESC`).all(user.id)
-      : db.prepare(`${baseQuery} ORDER BY t.shift_date DESC, t.id DESC`).all();
+      ? await db.prepare(`${baseQuery} WHERE t.trainee_user_id = ? ORDER BY t.shift_date DESC, t.id DESC`).all(user.id)
+      : await db.prepare(`${baseQuery} ORDER BY t.shift_date DESC, t.id DESC`).all();
 
   return NextResponse.json({ logs });
 }
@@ -33,9 +33,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกข้อมูลการฝึกปฏิบัติงานให้ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    const result = db
-      .prepare(
+    const db = await getDb();
+    const result = await db.prepare(
         `INSERT INTO trainee_logs (trainee_user_id, shift_date, department, task_summary, hours, status)
          VALUES (?, ?, ?, ?, ?, 'SUBMITTED')`
       )
@@ -64,8 +63,8 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "ข้อมูลไม่ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    db.prepare(
+    const db = await getDb();
+    await db.prepare(
       `UPDATE trainee_logs
        SET status = ?, advisor_comment = ?, advisor_user_id = ?
        WHERE id = ?`
@@ -101,13 +100,13 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "ไม่พบรหัสรายการที่ต้องการลบ" }, { status: 400 });
     }
 
-    const db = getDb();
-    const result = db.prepare("DELETE FROM trainee_logs WHERE id = ?").run(id);
+    const db = await getDb();
+    const result = await db.prepare("DELETE FROM trainee_logs WHERE id = ?").run(id);
     if (result.changes === 0) {
       return NextResponse.json({ error: "ไม่พบข้อมูลที่ต้องการลบ" }, { status: 404 });
     }
 
-    addAuditLog(db, user.id, "DELETE_TRAINING_LOG", "TRAINING", `ลบบันทึกการฝึกงานรหัส #${id}`);
+    await addAuditLog(db, user.id, "DELETE_TRAINING_LOG", "TRAINING", `ลบบันทึกการฝึกงานรหัส #${id}`);
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("Delete trainee log error:", err);

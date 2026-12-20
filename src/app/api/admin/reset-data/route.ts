@@ -31,36 +31,30 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     const includeAuditLogs = Boolean(body?.includeAuditLogs);
 
-    const db = getDb();
-    db.exec("BEGIN");
-    try {
+    const db = await getDb();
+    await db.transaction(async (tx) => {
       for (const table of CUSTOMER_TABLES) {
-        db.exec(`DELETE FROM ${table}`);
-        db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
+        await tx.exec(`DELETE FROM ${table}`);
+        await tx.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
       }
 
       if (includeAuditLogs) {
-        db.exec("DELETE FROM audit_logs");
-        db.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run("audit_logs");
+        await tx.exec("DELETE FROM audit_logs");
+        await tx.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run("audit_logs");
       }
 
-      db.prepare("UPDATE rooms SET status = ?, notes = ?").run(
+      await tx.prepare("UPDATE rooms SET status = ?, notes = ?").run(
         "VC",
         "ห้องว่างพร้อมขาย"
       );
 
       const today = new Date().toISOString().slice(0, 10);
-      db.prepare("UPDATE hotel_settings SET business_date = ? WHERE id = 1").run(
+      await tx.prepare("UPDATE hotel_settings SET business_date = ? WHERE id = 1").run(
         today
       );
+    });
 
-      db.exec("COMMIT");
-    } catch (innerErr) {
-      db.exec("ROLLBACK");
-      throw innerErr;
-    }
-
-    addAuditLog(
+    await addAuditLog(
       db,
       user.id,
       "RESET_CUSTOMER_DATA",

@@ -6,9 +6,8 @@ export async function GET() {
   const { error } = await requirePermission("inspections:view");
   if (error) return error;
 
-  const db = getDb();
-  const inspections = db
-    .prepare(
+  const db = await getDb();
+  const inspections = await db.prepare(
       `SELECT ri.*, r.room_number, r.floor, rt.name as room_type_name, u.full_name as inspector_name
        FROM room_inspections ri
        JOIN rooms r ON ri.room_id = r.id
@@ -31,8 +30,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกข้อมูลการตรวจห้องให้ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    db.prepare(
+    const db = await getDb();
+    await db.prepare(
       `INSERT INTO room_inspections (room_id, inspector_user_id, result, cleanliness_score, findings)
        VALUES (?, ?, ?, ?, ?)`
     ).run(
@@ -44,17 +43,17 @@ export async function POST(req: NextRequest) {
     );
 
     if (result === "PASSED") {
-      db.prepare("UPDATE rooms SET status = 'VC', notes = 'ผ่านการตรวจห้องแล้ว พร้อมขาย (VC)' WHERE id = ?").run(
+      await db.prepare("UPDATE rooms SET status = 'VC', notes = 'ผ่านการตรวจห้องแล้ว พร้อมขาย (VC)' WHERE id = ?").run(
         Number(room_id)
       );
     } else if (result === "FAILED") {
-      db.prepare("UPDATE rooms SET status = 'VD', notes = ? WHERE id = ?").run(
+      await db.prepare("UPDATE rooms SET status = 'VD', notes = ? WHERE id = ?").run(
         String(findings || "ไม่ผ่านการตรวจห้อง ต้องทำความสะอาดซ้ำ"),
         Number(room_id)
       );
     }
 
-    addAuditLog(db, user.id, "ROOM_INSPECTION", `ROOM_ID:${room_id}`, `ผลตรวจ: ${result}`);
+    await addAuditLog(db, user.id, "ROOM_INSPECTION", `ROOM_ID:${room_id}`, `ผลตรวจ: ${result}`);
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถบันทึกผลตรวจห้องได้" }, { status: 500 });

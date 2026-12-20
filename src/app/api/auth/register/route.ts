@@ -13,9 +13,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE username = ?")
+    const db = await getDb();
+    const existing = await db.prepare("SELECT id FROM users WHERE username = ?")
       .get(String(username).trim());
 
     if (existing) {
@@ -26,8 +25,7 @@ export async function POST(req: NextRequest) {
     }
 
     const passwordHash = await bcrypt.hash(String(password), 10);
-    const result = db
-      .prepare(
+    const result = await db.prepare(
         `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
          VALUES (?, ?, ?, ?, 'GUEST', 'บุคคลทั่วไป', ?, ?)`
       )

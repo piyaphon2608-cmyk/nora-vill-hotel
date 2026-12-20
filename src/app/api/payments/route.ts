@@ -6,9 +6,8 @@ export async function GET() {
   const { error } = await requirePermission("finance:view");
   if (error) return error;
 
-  const db = getDb();
-  const payments = db
-    .prepare(
+  const db = await getDb();
+  const payments = await db.prepare(
       `SELECT p.*, b.booking_code, b.guest_name, b.total_amount as booking_total,
               r.room_number, u.full_name as recorded_by_name
        FROM payments p
@@ -19,8 +18,7 @@ export async function GET() {
     )
     .all();
 
-  const unpaidBookings = db
-    .prepare(
+  const unpaidBookings = await db.prepare(
       `SELECT b.*, r.room_number, rt.name as room_type_name
        FROM bookings b
        JOIN rooms r ON b.room_id = r.id
@@ -43,21 +41,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "กรุณากรอกข้อมูลการชำระเงินให้ครบถ้วน" }, { status: 400 });
     }
 
-    const db = getDb();
-    const booking = db
-      .prepare("SELECT id, status FROM bookings WHERE id = ?")
+    const db = await getDb();
+    const booking = await db.prepare("SELECT id, status FROM bookings WHERE id = ?")
       .get(Number(booking_id)) as { id: number; status: string } | undefined;
 
     if (!booking) {
       return NextResponse.json({ error: "ไม่พบรายการจอง" }, { status: 404 });
     }
 
-    db.prepare(
+    await db.prepare(
       `INSERT INTO payments (booking_id, amount, method, reference_no, recorded_by_user_id)
        VALUES (?, ?, ?, ?, ?)`
     ).run(Number(booking_id), Number(amount), String(method), String(reference_no || ""), user.id);
 
-    db.prepare(
+    await db.prepare(
       `UPDATE bookings
        SET payment_status = 'PAID',
            status = CASE WHEN status = 'PENDING' THEN 'CONFIRMED' ELSE status END

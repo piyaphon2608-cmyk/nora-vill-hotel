@@ -6,8 +6,8 @@ export async function GET() {
   const { error } = await requirePermission("settings:manage");
   if (error) return error;
 
-  const db = getDb();
-  const settings = db.prepare("SELECT * FROM hotel_settings WHERE id = 1").get();
+  const db = await getDb();
+  const settings = await db.prepare("SELECT * FROM hotel_settings WHERE id = 1").get();
   return NextResponse.json({ settings });
 }
 
@@ -17,8 +17,8 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const db = getDb();
-    db.prepare(
+    const db = await getDb();
+    await db.prepare(
       `UPDATE hotel_settings
        SET hotel_name = COALESCE(?, hotel_name),
            contact_phone = COALESCE(?, contact_phone),
@@ -46,7 +46,7 @@ export async function PATCH(req: NextRequest) {
     );
 
     if (body.general_price !== undefined || body.ovec_price !== undefined) {
-      db.prepare(
+      await db.prepare(
         `UPDATE room_types
          SET base_price = COALESCE(?, base_price),
              ovec_price = COALESCE(?, ovec_price)`
@@ -56,7 +56,7 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    addAuditLog(db, user.id, "UPDATE_SETTINGS", "SYSTEM", "อัปเดตการตั้งค่าโรงแรมและราคาห้องพัก");
+    await addAuditLog(db, user.id, "UPDATE_SETTINGS", "SYSTEM", "อัปเดตการตั้งค่าโรงแรมและราคาห้องพัก");
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ error: "ไม่สามารถบันทึกการตั้งค่าได้" }, { status: 500 });

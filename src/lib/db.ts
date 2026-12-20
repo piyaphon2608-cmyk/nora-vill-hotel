@@ -1,4 +1,5 @@
 ﻿import { DatabaseSync } from "node:sqlite";
+import { createClient, type Client, type InValue, type Transaction } from "@libsql/client/web";
 import fs from "node:fs";
 import path from "node:path";
 import bcrypt from "bcryptjs";
@@ -8,64 +9,170 @@ const DATA_DIR = process.env.VERCEL
   : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "noraville.db");
 
-let dbInstance: DatabaseSync | null = null;
-let isInitialized = false;
-
-export function getDb(): DatabaseSync {
-  if (!dbInstance) {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    dbInstance = new DatabaseSync(DB_PATH);
-    dbInstance.exec("PRAGMA journal_mode = WAL;");
-    dbInstance.exec("PRAGMA foreign_keys = ON;");
-  }
-
-  if (!isInitialized) {
-    initSchema(dbInstance);
-    seedIfEmpty(dbInstance);
-    migrateExistingDb(dbInstance);
-    isInitialized = true;
-  }
-
-  return dbInstance;
+export interface DbStatement {
+  get<T = Record<string, unknown>>(...params: unknown[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(...params: unknown[]): Promise<T[]>;
+  run(...params: unknown[]): Promise<{ lastInsertRowid: number | bigint; changes: number | bigint }>;
 }
 
-export function addAuditLog(
-  db: DatabaseSync,
+export interface DbAdapter {
+  prepare(sql: string): DbStatement;
+  exec(sql: string): Promise<void>;
+  transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T>;
+}
+
+function toLibsqlArgs(params: unknown[]): InValue[] {
+  return params.map((p) => (p === undefined ? null : (p as InValue)));
+}
+
+function wrapLibsqlExecutor(executor: Client | Transaction, isRoot: Client): DbAdapter {
+  const adapter: DbAdapter = {
+    prepare(sql: string): DbStatement {
+      return {
+        async get<T = Record<string, unknown>>(...params: unknown[]): Promise<T | undefined> {
+          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          return res.rows[0] ? ({ ...res.rows[0] } as unknown as T) : undefined;
+        },
+        async all<T = Record<string, unknown>>(...params: unknown[]): Promise<T[]> {
+          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          return res.rows.map((r) => ({ ...r } as unknown as T));
+        },
+        async run(...params: unknown[]) {
+          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          return {
+            lastInsertRowid: res.lastInsertRowid ?? 0,
+            changes: res.rowsAffected ?? 0,
+          };
+        },
+      };
+    },
+    async exec(sql: string): Promise<void> {
+      await executor.executeMultiple(sql);
+    },
+    async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
+      if (executor !== isRoot) {
+        return fn(adapter);
+      }
+      const tx = await isRoot.transaction("write");
+      try {
+        const res = await fn(wrapLibsqlExecutor(tx, isRoot));
+        await tx.commit();
+        return res;
+      } catch (err) {
+        await tx.rollback();
+        throw err;
+      }
+    },
+  };
+  return adapter;
+}
+
+function wrapSqlite(db: DatabaseSync): DbAdapter {
+  const adapter: DbAdapter = {
+    prepare(sql: string): DbStatement {
+      const stmt = db.prepare(sql);
+      return {
+        async get<T = Record<string, unknown>>(...params: unknown[]): Promise<T | undefined> {
+          return stmt.get(...(params as never[])) as T | undefined;
+        },
+        async all<T = Record<string, unknown>>(...params: unknown[]): Promise<T[]> {
+          return stmt.all(...(params as never[])) as T[];
+        },
+        async run(...params: unknown[]) {
+          const res = stmt.run(...(params as never[]));
+          return {
+            lastInsertRowid: res.lastInsertRowid,
+            changes: res.changes,
+          };
+        },
+      };
+    },
+    async exec(sql: string): Promise<void> {
+      db.exec(sql);
+    },
+    async transaction<T>(fn: (tx: DbAdapter) => Promise<T>): Promise<T> {
+      db.exec("BEGIN");
+      try {
+        const res = await fn(adapter);
+        db.exec("COMMIT");
+        return res;
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    },
+  };
+  return adapter;
+}
+
+let dbAdapterPromise: Promise<DbAdapter> | null = null;
+
+export function getDb(): Promise<DbAdapter> {
+  if (!dbAdapterPromise) {
+    dbAdapterPromise = (async () => {
+      let adapter: DbAdapter;
+      const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+      if (tursoUrl) {
+        const client = createClient({
+          url: tursoUrl,
+          authToken: process.env.TURSO_AUTH_TOKEN?.trim(),
+        });
+        adapter = wrapLibsqlExecutor(client, client);
+        await adapter.exec("PRAGMA foreign_keys = ON;");
+      } else {
+        if (!fs.existsSync(DATA_DIR)) {
+          fs.mkdirSync(DATA_DIR, { recursive: true });
+        }
+        const sqlite = new DatabaseSync(DB_PATH);
+        sqlite.exec("PRAGMA journal_mode = WAL;");
+        sqlite.exec("PRAGMA foreign_keys = ON;");
+        adapter = wrapSqlite(sqlite);
+      }
+
+      await initSchema(adapter);
+      await seedIfEmpty(adapter);
+      await migrateExistingDb(adapter);
+      return adapter;
+    })();
+  }
+  return dbAdapterPromise;
+}
+
+export async function addAuditLog(
+  db: DbAdapter,
   userId: number | null,
   action: string,
   target: string,
   details: string
 ) {
   try {
-    db.prepare(
-      "INSERT INTO audit_logs (user_id, action, target, details) VALUES (?, ?, ?, ?)"
-    ).run(userId, action, target, details);
+    await db
+      .prepare("INSERT INTO audit_logs (user_id, action, target, details) VALUES (?, ?, ?, ?)")
+      .run(userId, action, target, details);
   } catch {
     // Non-fatal
   }
 }
 
-export function getNextFolioNumber(db: DatabaseSync): string {
-  const row = db.prepare("SELECT COUNT(*) as cnt FROM folios").get() as { cnt: number };
+export async function getNextFolioNumber(db: DbAdapter): Promise<string> {
+  const row = (await db.prepare("SELECT COUNT(*) as cnt FROM folios").get()) as { cnt: number };
   return `#${String((row?.cnt || 0) + 1).padStart(7, "0")}`;
 }
 
-export function ensureMasterFolioForBooking(
-  db: DatabaseSync,
+export async function ensureMasterFolioForBooking(
+  db: DbAdapter,
   bookingId: number,
   guestName: string,
   roomNumber: string,
   userId: number | null
-): number {
-  const existing = db
+): Promise<number> {
+  const existing = (await db
     .prepare("SELECT id FROM folios WHERE booking_id = ? AND folio_label = 'Master'")
-    .get(bookingId) as { id: number } | undefined;
+    .get(bookingId)) as { id: number } | undefined;
   if (existing) return existing.id;
 
-  const folioNo = getNextFolioNumber(db);
-  const res = db
+  const folioNo = await getNextFolioNumber(db);
+  const res = await db
     .prepare(
       `INSERT INTO folios (folio_number, folio_category, folio_label, booking_id, account_name, room_number, created_by_user_id)
        VALUES (?, 'GUEST', 'Master', ?, ?, ?, ?)`
@@ -74,13 +181,13 @@ export function ensureMasterFolioForBooking(
   return Number(res.lastInsertRowid);
 }
 
-function hasColumn(db: DatabaseSync, table: string, col: string): boolean {
-  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+async function hasColumn(db: DbAdapter, table: string, col: string): Promise<boolean> {
+  const cols = (await db.prepare(`PRAGMA table_info(${table})`).all()) as Array<{ name: string }>;
   return cols.some((c) => c.name === col);
 }
 
-function initSchema(db: DatabaseSync) {
-  db.exec(`
+async function initSchema(db: DbAdapter) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
@@ -340,138 +447,138 @@ function initSchema(db: DatabaseSync) {
   `);
 }
 
-function migrateExistingDb(db: DatabaseSync) {
-  if (!hasColumn(db, "users", "password_plain")) {
-    db.exec("ALTER TABLE users ADD COLUMN password_plain TEXT DEFAULT '';");
-    db.exec("UPDATE users SET password_plain = '123456' WHERE password_plain = '' OR password_plain IS NULL;");
+async function migrateExistingDb(db: DbAdapter) {
+  if (!(await hasColumn(db, "users", "password_plain"))) {
+    await db.exec("ALTER TABLE users ADD COLUMN password_plain TEXT DEFAULT '';");
+    await db.exec("UPDATE users SET password_plain = '123456' WHERE password_plain = '' OR password_plain IS NULL;");
   }
-  if (!hasColumn(db, "room_types", "ovec_price")) {
-    db.exec("ALTER TABLE room_types ADD COLUMN ovec_price REAL NOT NULL DEFAULT 600;");
+  if (!(await hasColumn(db, "room_types", "ovec_price"))) {
+    await db.exec("ALTER TABLE room_types ADD COLUMN ovec_price REAL NOT NULL DEFAULT 600;");
   }
-  if (!hasColumn(db, "bookings", "room_type_id")) {
-    db.exec("ALTER TABLE bookings ADD COLUMN room_type_id INTEGER;");
+  if (!(await hasColumn(db, "bookings", "room_type_id"))) {
+    await db.exec("ALTER TABLE bookings ADD COLUMN room_type_id INTEGER;");
   }
-  if (!hasColumn(db, "bookings", "customer_type")) {
-    db.exec("ALTER TABLE bookings ADD COLUMN customer_type TEXT NOT NULL DEFAULT 'GENERAL';");
+  if (!(await hasColumn(db, "bookings", "customer_type"))) {
+    await db.exec("ALTER TABLE bookings ADD COLUMN customer_type TEXT NOT NULL DEFAULT 'GENERAL';");
   }
-  if (!hasColumn(db, "bookings", "rate_per_night")) {
-    db.exec("ALTER TABLE bookings ADD COLUMN rate_per_night REAL NOT NULL DEFAULT 700;");
+  if (!(await hasColumn(db, "bookings", "rate_per_night"))) {
+    await db.exec("ALTER TABLE bookings ADD COLUMN rate_per_night REAL NOT NULL DEFAULT 700;");
   }
-  if (!hasColumn(db, "housekeeping_logs", "priority")) {
-    db.exec("ALTER TABLE housekeeping_logs ADD COLUMN priority TEXT NOT NULL DEFAULT 'NORMAL';");
+  if (!(await hasColumn(db, "housekeeping_logs", "priority"))) {
+    await db.exec("ALTER TABLE housekeeping_logs ADD COLUMN priority TEXT NOT NULL DEFAULT 'NORMAL';");
   }
-  if (!hasColumn(db, "hotel_settings", "business_date")) {
-    db.exec("ALTER TABLE hotel_settings ADD COLUMN business_date TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "hotel_settings", "business_date"))) {
+    await db.exec("ALTER TABLE hotel_settings ADD COLUMN business_date TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "folio_transactions", "approval_status")) {
-    db.exec("ALTER TABLE folio_transactions ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'APPROVED';");
-    db.exec("ALTER TABLE folio_transactions ADD COLUMN approved_by_user_id INTEGER;");
-    db.exec("ALTER TABLE folio_transactions ADD COLUMN approved_by_name TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "folio_transactions", "approval_status"))) {
+    await db.exec("ALTER TABLE folio_transactions ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'APPROVED';");
+    await db.exec("ALTER TABLE folio_transactions ADD COLUMN approved_by_user_id INTEGER;");
+    await db.exec("ALTER TABLE folio_transactions ADD COLUMN approved_by_name TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "bookings", "deposit_amount")) {
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_code TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_amount REAL NOT NULL DEFAULT 0;");
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_method TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_date TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_time TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN deposit_remark TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "bookings", "deposit_amount"))) {
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_code TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_amount REAL NOT NULL DEFAULT 0;");
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_method TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_date TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_time TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN deposit_remark TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "meeting_bookings", "deposit_amount")) {
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_code TEXT DEFAULT '';");
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_amount REAL NOT NULL DEFAULT 0;");
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_method TEXT DEFAULT '';");
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_date TEXT DEFAULT '';");
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_time TEXT DEFAULT '';");
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_remark TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "meeting_bookings", "deposit_amount"))) {
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_code TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_amount REAL NOT NULL DEFAULT 0;");
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_method TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_date TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_time TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN deposit_remark TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "bookings", "company")) {
-    db.exec("ALTER TABLE bookings ADD COLUMN company TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN guest_names_json TEXT DEFAULT '[]';");
-    db.exec("ALTER TABLE bookings ADD COLUMN guest_dob TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN guest_address TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN guest_id_card TEXT DEFAULT '';");
-    db.exec("ALTER TABLE bookings ADD COLUMN checkin_note TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "bookings", "company"))) {
+    await db.exec("ALTER TABLE bookings ADD COLUMN company TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN guest_names_json TEXT DEFAULT '[]';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN guest_dob TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN guest_address TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN guest_id_card TEXT DEFAULT '';");
+    await db.exec("ALTER TABLE bookings ADD COLUMN checkin_note TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "meeting_bookings", "company")) {
-    db.exec("ALTER TABLE meeting_bookings ADD COLUMN company TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "meeting_bookings", "company"))) {
+    await db.exec("ALTER TABLE meeting_bookings ADD COLUMN company TEXT DEFAULT '';");
   }
-  if (!hasColumn(db, "folios", "is_closed")) {
-    db.exec("ALTER TABLE folios ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0;");
-    db.exec("ALTER TABLE folios ADD COLUMN closed_at TEXT DEFAULT '';");
+  if (!(await hasColumn(db, "folios", "is_closed"))) {
+    await db.exec("ALTER TABLE folios ADD COLUMN is_closed INTEGER NOT NULL DEFAULT 0;");
+    await db.exec("ALTER TABLE folios ADD COLUMN closed_at TEXT DEFAULT '';");
   }
 
   // Ensure hotel_settings row 1 exists and has business_date
-  if (!hasColumn(db, "hotel_settings", "google_spreadsheet_url")) {
-    db.exec(
+  if (!(await hasColumn(db, "hotel_settings", "google_spreadsheet_url"))) {
+    await db.exec(
       "ALTER TABLE hotel_settings ADD COLUMN google_spreadsheet_url TEXT DEFAULT 'https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit';"
     );
   }
   const todayIso = new Date().toISOString().slice(0, 10);
-  const settings = db.prepare("SELECT id, business_date, google_spreadsheet_url FROM hotel_settings WHERE id = 1").get() as
+  const settings = (await db.prepare("SELECT id, business_date, google_spreadsheet_url FROM hotel_settings WHERE id = 1").get()) as
     | { id: number; business_date?: string; google_spreadsheet_url?: string }
     | undefined;
   if (!settings) {
-    db.prepare(
+    await db.prepare(
       `INSERT INTO hotel_settings (id, hotel_name, contact_phone, check_in_time, check_out_time, general_price, ovec_price, business_date, google_spreadsheet_url)
        VALUES (1, 'โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง', '074-613-001', '14:00', '12:00', 700, 600, ?, 'https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit')`
     ).run(todayIso);
   } else {
     if (!settings.business_date) {
-      db.prepare("UPDATE hotel_settings SET business_date = ? WHERE id = 1").run(todayIso);
+      await db.prepare("UPDATE hotel_settings SET business_date = ? WHERE id = 1").run(todayIso);
     }
     if (!settings.google_spreadsheet_url) {
-      db.prepare("UPDATE hotel_settings SET google_spreadsheet_url = ? WHERE id = 1").run(
+      await db.prepare("UPDATE hotel_settings SET google_spreadsheet_url = ? WHERE id = 1").run(
         "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit"
       );
     }
   }
 
   // Ensure standard-double and standard-twin room types exist
-  const doubleType = db.prepare("SELECT id FROM room_types WHERE slug = 'standard-double'").get();
+  const doubleType = await db.prepare("SELECT id FROM room_types WHERE slug = 'standard-double'").get();
   if (!doubleType) {
-    db.prepare("UPDATE room_types SET name = 'Standard เตียงนอนคู่', slug = 'standard-double', base_price = 700, ovec_price = 600, accent_color = '#991B1B' WHERE id = 1").run();
-    db.prepare("UPDATE room_types SET name = 'Standard เตียงนอนเดี่ยว', slug = 'standard-twin', base_price = 700, ovec_price = 600, accent_color = '#B91C1C' WHERE id = 2").run();
+    await db.prepare("UPDATE room_types SET name = 'Standard เตียงนอนคู่', slug = 'standard-double', base_price = 700, ovec_price = 600, accent_color = '#991B1B' WHERE id = 1").run();
+    await db.prepare("UPDATE room_types SET name = 'Standard เตียงนอนเดี่ยว', slug = 'standard-twin', base_price = 700, ovec_price = 600, accent_color = '#B91C1C' WHERE id = 2").run();
   }
 
   // Ensure maintenance & support users exist
-  const maintUser = db.prepare("SELECT id FROM users WHERE username = 'technician'").get();
+  const maintUser = await db.prepare("SELECT id FROM users WHERE username = 'technician'").get();
   if (!maintUser) {
     const hash = bcrypt.hashSync("123456", 10);
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
        VALUES ('technician', ?, '123456', 'นายสมพงษ์ ช่างซ่อมบำรุง', 'MAINTENANCE', 'ฝ่ายอาคารและซ่อมบำรุง', 'tech@noraville.ptc.ac.th', '074-613-006')`
     ).run(hash);
   }
 
-  const supportUser = db.prepare("SELECT id FROM users WHERE username = 'support'").get();
+  const supportUser = await db.prepare("SELECT id FROM users WHERE username = 'support'").get();
   if (!supportUser) {
     const hash = bcrypt.hashSync("123456", 10);
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
        VALUES ('support', ?, '123456', 'นายศุภชัย ซัพพอร์ทระบบ', 'SUPPORT', 'ฝ่ายสนับสนุนระบบ', 'support@noraville.ptc.ac.th', '074-613-007')`
     ).run(hash);
   }
 
-  const nightAuditUser = db.prepare("SELECT id FROM users WHERE username = 'nightaudit'").get();
+  const nightAuditUser = await db.prepare("SELECT id FROM users WHERE username = 'nightaudit'").get();
   if (!nightAuditUser) {
     const hash = bcrypt.hashSync("123456", 10);
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
        VALUES ('nightaudit', ?, '123456', 'นายธีรพงษ์ พนักงานรอบกลางคืน', 'NIGHT_AUDIT', 'แผนกต้อนรับรอบกลางคืน', 'nightaudit@noraville.ptc.ac.th', '074-613-008')`
     ).run(hash);
   }
 
-  const foManagerUser = db.prepare("SELECT id FROM users WHERE username = 'fomanager'").get();
+  const foManagerUser = await db.prepare("SELECT id FROM users WHERE username = 'fomanager'").get();
   if (!foManagerUser) {
     const hash = bcrypt.hashSync("123456", 10);
-    db.prepare(
+    await db.prepare(
       `INSERT INTO users (username, password_hash, password_plain, full_name, role, department, email, phone)
        VALUES ('fomanager', ?, '123456', 'นางสาวปนัดดา ผู้จัดการงานส่วนหน้า', 'FRONT_OFFICE_MANAGER', 'แผนกต้อนรับส่วนหน้า', 'fom@noraville.ptc.ac.th', '074-613-009')`
     ).run(hash);
   }
 
   // Ensure all CHECKED_IN / CHECKED_OUT bookings have a Master Folio
-  const bookingsNeedingFolio = db
+  const bookingsNeedingFolio = (await db
     .prepare(
       `SELECT b.id, b.guest_name, r.room_number
        FROM bookings b
@@ -479,20 +586,20 @@ function migrateExistingDb(db: DatabaseSync) {
        WHERE b.status IN ('CHECKED_IN', 'CHECKED_OUT')
          AND NOT EXISTS (SELECT 1 FROM folios f WHERE f.booking_id = b.id AND f.folio_label = 'Master')`
     )
-    .all() as Array<{ id: number; guest_name: string; room_number: string | null }>;
+    .all()) as Array<{ id: number; guest_name: string; room_number: string | null }>;
 
   for (const bk of bookingsNeedingFolio) {
-    ensureMasterFolioForBooking(db, bk.id, bk.guest_name, bk.room_number || "", 1);
+    await ensureMasterFolioForBooking(db, bk.id, bk.guest_name, bk.room_number || "", 1);
   }
 
   // Ensure 2 meeting rooms on Floor 2 exist
-  const mrCount = (db.prepare("SELECT COUNT(*) as c FROM meeting_rooms").get() as { c: number }).c;
+  const mrCount = ((await db.prepare("SELECT COUNT(*) as c FROM meeting_rooms").get()) as { c: number }).c;
   if (mrCount === 0) {
     const insMR = db.prepare(
       `INSERT INTO meeting_rooms (name, floor, capacity, half_day_price, full_day_price, equipment, status, notes)
        VALUES (?, 2, ?, ?, ?, ?, 'AVAILABLE', ?)`
     );
-    insMR.run(
+    await insMR.run(
       "ห้องประชุมโนรา 1",
       40,
       1500,
@@ -500,7 +607,7 @@ function migrateExistingDb(db: DatabaseSync) {
       "โปรเจคเตอร์, เครื่องเสียง, ไมโครโฟน 2 ตัว, Wi-Fi",
       "ชั้น 2 ฝั่งตะวันออก"
     );
-    insMR.run(
+    await insMR.run(
       "ห้องประชุมโนรา 2",
       80,
       2500,
@@ -511,8 +618,8 @@ function migrateExistingDb(db: DatabaseSync) {
   }
 }
 
-function seedIfEmpty(db: DatabaseSync) {
-  const row = db.prepare("SELECT COUNT(*) as cnt FROM users").get() as { cnt: number };
+async function seedIfEmpty(db: DbAdapter) {
+  const row = (await db.prepare("SELECT COUNT(*) as cnt FROM users").get()) as { cnt: number };
   if (row.cnt > 0) return;
 
   const defaultPassHash = bcrypt.hashSync("123456", 10);
@@ -536,10 +643,10 @@ function seedIfEmpty(db: DatabaseSync) {
   ];
 
   for (const [username, fullName, role, dept, email, phone] of users) {
-    insertUser.run(username, defaultPassHash, fullName, role, dept, email, phone);
+    await insertUser.run(username, defaultPassHash, fullName, role, dept, email, phone);
   }
 
-  db.prepare(
+  await db.prepare(
     `INSERT INTO hotel_settings (id, hotel_name, contact_phone, check_in_time, check_out_time, general_price, ovec_price)
      VALUES (1, 'โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง', '074-613-001', '14:00', '12:00', 700, 600)`
   ).run();
@@ -549,7 +656,7 @@ function seedIfEmpty(db: DatabaseSync) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  insertRoomType.run(
+  await insertRoomType.run(
     "Standard เตียงนอนคู่",
     "standard-double",
     "ห้องพักมาตรฐาน เตียงใหญ่ 1 เตียง (Double Bed) สะอาด กว้างขวาง พร้อมสิ่งอำนวยความสะดวกครบครัน",
@@ -560,7 +667,7 @@ function seedIfEmpty(db: DatabaseSync) {
     "#991B1B"
   );
 
-  insertRoomType.run(
+  await insertRoomType.run(
     "Standard เตียงนอนเดี่ยว",
     "standard-twin",
     "ห้องพักมาตรฐาน เตียงเดี่ยว 2 เตียง (Twin Beds) เหมาะสำหรับผู้เข้าพัก 2 ท่าน วิทยากร และคณะดูงาน",
@@ -616,8 +723,8 @@ function seedIfEmpty(db: DatabaseSync) {
   ];
 
   for (const r of rooms) {
-    insertRoom.run(...r);
+    await insertRoom.run(...r);
   }
 
-  addAuditLog(db, 1, "SYSTEM_INIT", "DATABASE", "เริ่มต้นฐานข้อมูลโรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง");
+  await addAuditLog(db, 1, "SYSTEM_INIT", "DATABASE", "เริ่มต้นฐานข้อมูลโรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง");
 }
