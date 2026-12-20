@@ -58,29 +58,33 @@ export function buildSheetsPayload(): {
   const bookings = db
     .prepare(
       `SELECT b.id, b.booking_code, b.guest_name, b.guest_phone, b.company,
-              b.guest_category, b.room_count, b.adults, b.children,
-              b.check_in_date, b.check_out_date, b.nights,
-              b.total_amount, b.deposit_amount, b.status,
+              b.customer_type, b.num_guests, r.room_number, rt.name AS room_type,
+              b.check_in_date, b.check_out_date, b.rate_per_night,
+              b.total_amount, b.deposit_amount, b.payment_status, b.status,
               b.special_requests, b.created_at
        FROM bookings b
+       LEFT JOIN rooms r ON b.room_id = r.id
+       LEFT JOIN room_types rt ON b.room_type_id = rt.id
        ORDER BY b.id DESC`
     )
     .all() as Record<string, unknown>[];
 
   const folios = db
     .prepare(
-      `SELECT id, folio_number, folio_category, folio_label, booking_id,
-              account_name, room_number, status, total_charges, total_payments,
-              balance, created_at, closed_at
-       FROM folios
-       ORDER BY id DESC`
+      `SELECT f.id, f.folio_number, f.folio_category, f.folio_label, f.booking_id,
+              f.account_name, f.room_number, f.remark, f.is_closed,
+              COALESCE((SELECT SUM(ft.amount) FROM folio_transactions ft WHERE ft.folio_id = f.id AND COALESCE(ft.approval_status, 'APPROVED') = 'APPROVED'), 0) AS balance,
+              f.created_at, f.closed_at
+       FROM folios f
+       ORDER BY f.id DESC`
     )
     .all() as Record<string, unknown>[];
 
   const folioTransactions = db
     .prepare(
-      `SELECT ft.id, f.folio_number, ft.code, ft.description, ft.tx_type,
-              ft.amount, ft.remark, ft.approval_status, ft.business_date, ft.created_at
+      `SELECT ft.id, f.folio_number, ft.tx_date, ft.tx_time, ft.code,
+              ft.description, ft.amount, ft.remark, ft.approval_status,
+              ft.posted_by_name, ft.created_at
        FROM folio_transactions ft
        LEFT JOIN folios f ON ft.folio_id = f.id
        ORDER BY ft.id DESC`
@@ -90,8 +94,8 @@ export function buildSheetsPayload(): {
   const meetings = db
     .prepare(
       `SELECT mb.id, mb.booking_code, mr.name AS meeting_room_name,
-              mb.organizer_name, mb.organizer_phone, mb.company,
-              mb.event_title, mb.event_date, mb.start_time, mb.end_time,
+              mb.organizer_name, mb.organizer_phone, mb.company, mb.organization,
+              mb.event_title, mb.event_date, mb.time_slot,
               mb.attendees, mb.total_amount, mb.deposit_amount, mb.status, mb.created_at
        FROM meeting_bookings mb
        LEFT JOIN meeting_rooms mr ON mb.meeting_room_id = mr.id
@@ -101,8 +105,8 @@ export function buildSheetsPayload(): {
 
   const dailyReports = db
     .prepare(
-      `SELECT id, report_type, report_date, submitted_by_name,
-              summary_text, created_at
+      `SELECT id, report_type, report_title, report_date, record_count,
+              total_amount, submitted_by_name, notes, submitted_at
        FROM submitted_daily_reports
        ORDER BY id DESC`
     )
