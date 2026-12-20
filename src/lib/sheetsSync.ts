@@ -41,9 +41,9 @@ export async function buildSheetsPayload(existingDb?: DbAdapter): Promise<{
     | undefined;
 
   const webhookUrl = (
-    settings?.google_sheets_url ||
     process.env.GOOGLE_SHEETS_WEBHOOK_URL ||
-    ""
+    settings?.google_sheets_url ||
+    "https://script.google.com/macros/s/AKfycbwpI8BpTJT0rRauaB_2yXb1eQSzp18Try13vptgIzO3KtlW__SpWmcpV-5oj9ZlCvLD/exec"
   ).trim();
 
   const spreadsheetUrl = (
@@ -272,7 +272,7 @@ export async function restoreFromGoogleSheets(db: DbAdapter): Promise<boolean> {
     const webhookUrl = (
       process.env.GOOGLE_SHEETS_WEBHOOK_URL ||
       settings?.google_sheets_url ||
-      ""
+      "https://script.google.com/macros/s/AKfycbwpI8BpTJT0rRauaB_2yXb1eQSzp18Try13vptgIzO3KtlW__SpWmcpV-5oj9ZlCvLD/exec"
     ).trim();
 
     if (

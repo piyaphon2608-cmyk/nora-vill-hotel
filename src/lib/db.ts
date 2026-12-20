@@ -561,14 +561,16 @@ async function migrateExistingDb(db: DbAdapter) {
     );
   }
   const todayIso = new Date().toISOString().slice(0, 10);
-  const settings = (await db.prepare("SELECT id, business_date, google_spreadsheet_url FROM hotel_settings WHERE id = 1").get()) as
-    | { id: number; business_date?: string; google_spreadsheet_url?: string }
+  const defaultWebhookUrl =
+    "https://script.google.com/macros/s/AKfycbwpI8BpTJT0rRauaB_2yXb1eQSzp18Try13vptgIzO3KtlW__SpWmcpV-5oj9ZlCvLD/exec";
+  const settings = (await db.prepare("SELECT id, business_date, google_spreadsheet_url, google_sheets_url FROM hotel_settings WHERE id = 1").get()) as
+    | { id: number; business_date?: string; google_spreadsheet_url?: string; google_sheets_url?: string }
     | undefined;
   if (!settings) {
     await db.prepare(
-      `INSERT INTO hotel_settings (id, hotel_name, contact_phone, check_in_time, check_out_time, general_price, ovec_price, business_date, google_spreadsheet_url)
-       VALUES (1, 'โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง', '074-613-001', '14:00', '12:00', 700, 600, ?, 'https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit')`
-    ).run(todayIso);
+      `INSERT INTO hotel_settings (id, hotel_name, contact_phone, check_in_time, check_out_time, general_price, ovec_price, business_date, google_spreadsheet_url, google_sheets_url)
+       VALUES (1, 'โรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง', '074-613-001', '14:00', '12:00', 700, 600, ?, 'https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit', ?)`
+    ).run(todayIso, defaultWebhookUrl);
   } else {
     if (!settings.business_date) {
       await db.prepare("UPDATE hotel_settings SET business_date = ? WHERE id = 1").run(todayIso);
@@ -576,6 +578,11 @@ async function migrateExistingDb(db: DbAdapter) {
     if (!settings.google_spreadsheet_url) {
       await db.prepare("UPDATE hotel_settings SET google_spreadsheet_url = ? WHERE id = 1").run(
         "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit"
+      );
+    }
+    if (!settings.google_sheets_url) {
+      await db.prepare("UPDATE hotel_settings SET google_sheets_url = ? WHERE id = 1").run(
+        defaultWebhookUrl
       );
     }
   }
