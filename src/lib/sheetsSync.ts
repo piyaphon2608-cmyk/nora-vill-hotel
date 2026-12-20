@@ -300,7 +300,9 @@ export async function restoreFromGoogleSheets(db: DbAdapter): Promise<boolean> {
     if (!data?.ok || !data.sheets) return false;
     const s = data.sheets;
 
-    // 1. Restore Users (overwrite/insert from Google Sheets so added/edited staff persist)
+    await db.exec("PRAGMA foreign_keys = OFF;");
+    try {
+      // 1. Restore Users (overwrite/insert from Google Sheets so added/edited/deleted staff persist)
     if (Array.isArray(s.Users) && s.Users.length > 0) {
       await db.prepare("DELETE FROM users").run();
       for (const u of s.Users) {
@@ -567,6 +569,9 @@ export async function restoreFromGoogleSheets(db: DbAdapter): Promise<boolean> {
     }
 
     return true;
+    } finally {
+      await db.exec("PRAGMA foreign_keys = ON;");
+    }
   } catch (err) {
     console.warn("Restore from Google Sheets skipped/failed:", err);
     return false;
