@@ -579,8 +579,8 @@ function seedIfEmpty(db: DatabaseSync) {
   const rooms: Array<[string, number, number, string, string]> = [
     // ชั้น 3: 17 ห้อง (301-317)
     ["301", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
-    ["302", 3, 1, "OC", "ห้องที่ลูกค้าเข้าพักแล้ว"],
-    ["303", 3, 1, "VD", "ห้องว่างไม่พร้อมขาย รอทำความสะอาด"],
+    ["302", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
+    ["303", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["304", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["305", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["306", 3, 1, "VC", "ห้องว่างพร้อมขาย"],
@@ -596,7 +596,7 @@ function seedIfEmpty(db: DatabaseSync) {
     ["316", 3, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["317", 3, 2, "VC", "ห้องว่างพร้อมขาย"],
     // ชั้น 4: 17 ห้อง (401-417)
-    ["401", 4, 1, "OC", "ห้องที่ลูกค้าเข้าพักแล้ว"],
+    ["401", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["402", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["403", 4, 1, "VC", "วิวสวนวิทยาลัย"],
     ["404", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
@@ -604,130 +604,20 @@ function seedIfEmpty(db: DatabaseSync) {
     ["406", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["407", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
     ["408", 4, 1, "VC", "ห้องว่างพร้อมขาย"],
-    ["409", 4, 2, "VD", "ห้องว่างไม่พร้อมขาย รอทำความสะอาด"],
+    ["409", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["410", 4, 2, "VC", "ใกล้ลิฟต์"],
     ["411", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["412", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
-    ["413", 4, 2, "OOO", "ห้องรอซ่อม (ระบบปรับอากาศ)"],
+    ["413", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["414", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["415", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
     ["416", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
-    ["417", 4, 2, "OOI", "ห้องพักครูเวร"],
+    ["417", 4, 2, "VC", "ห้องว่างพร้อมขาย"],
   ];
 
   for (const r of rooms) {
     insertRoom.run(...r);
   }
-
-  const today = new Date();
-  const fmt = (offsetDays: number) => {
-    const d = new Date(today);
-    d.setDate(d.getDate() + offsetDays);
-    return d.toISOString().slice(0, 10);
-  };
-
-  const insertBooking = db.prepare(`
-    INSERT INTO bookings (
-      booking_code, room_id, room_type_id, guest_user_id, guest_name, guest_phone, guest_email,
-      customer_type, rate_per_night, check_in_date, check_out_date, num_guests, total_amount,
-      status, payment_status, special_requests, created_by_user_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  insertBooking.run(
-    "NV-2026-0001",
-    2,
-    1,
-    9,
-    "คุณกิตติพงษ์ ท่องเที่ยว",
-    "0867789900",
-    "kittipong@example.com",
-    "GENERAL",
-    700,
-    fmt(-1),
-    fmt(1),
-    2,
-    1400,
-    "CHECKED_IN",
-    "PAID",
-    "ขอหมอนเพิ่ม 1 ใบ",
-    3
-  );
-
-  insertBooking.run(
-    "NV-2026-0002",
-    18,
-    1,
-    null,
-    "อ.ปิยะนุช วิชาการ (สอศ.)",
-    "0812345678",
-    "piyanuch@ovec.go.th",
-    "OVEC_TEACHER",
-    600,
-    fmt(0),
-    fmt(2),
-    1,
-    1200,
-    "CHECKED_IN",
-    "PAID",
-    "ข้าราชการครูสังกัด สอศ.",
-    3
-  );
-
-  insertBooking.run(
-    "NV-2026-0003",
-    null,
-    2,
-    null,
-    "คณะกรรมการประเมินอาชีวศึกษา",
-    "074611223",
-    "vocational@moe.go.th",
-    "OVEC_TEACHER",
-    600,
-    fmt(1),
-    fmt(3),
-    2,
-    1200,
-    "PENDING",
-    "UNPAID",
-    "จองแบบระบุประเภทห้อง รอจัดสรรหมายเลขห้อง",
-    3
-  );
-
-  db.prepare(
-    "INSERT INTO payments (booking_id, amount, method, reference_no, recorded_by_user_id) VALUES (?, ?, ?, ?, ?)"
-  ).run(1, 1400, "QR_PROMPTPAY", "PP-99881122", 6);
-  db.prepare(
-    "INSERT INTO payments (booking_id, amount, method, reference_no, recorded_by_user_id) VALUES (?, ?, ?, ?, ?)"
-  ).run(2, 1200, "TRANSFER", "KTB-44556677", 6);
-
-  db.prepare(
-    "INSERT INTO housekeeping_logs (room_id, assigned_to_user_id, priority, status, notes) VALUES (?, ?, ?, ?, ?)"
-  ).run(3, 4, "URGENT", "PENDING", "เช็คเอาท์แล้ว รอทำความสะอาดเร่งด่วน");
-  db.prepare(
-    "INSERT INTO housekeeping_logs (room_id, assigned_to_user_id, priority, status, notes) VALUES (?, ?, ?, ?, ?)"
-  ).run(26, 4, "NORMAL", "IN_PROGRESS", "กำลังทำความสะอาดห้องน้ำและเปลี่ยนผ้าปู");
-
-  db.prepare(
-    "INSERT INTO room_inspections (room_id, inspector_user_id, result, cleanliness_score, findings) VALUES (?, ?, ?, ?, ?)"
-  ).run(1, 4, "PASSED", 5, "ความสะอาดเรียบร้อย อุปกรณ์ครบถ้วน พร้อมรับผู้เข้าพัก");
-
-  db.prepare(
-    "INSERT INTO maintenance_tasks (room_id, reported_by_user_id, assigned_to_user_id, title, description, urgency, status) VALUES (?, ?, ?, ?, ?, ?, ?)"
-  ).run(30, 4, 5, "เครื่องปรับอากาศมีเสียงดัง", "แอร์ห้อง 413 มีเสียงดังผิดปกติและไม่เย็น", "URGENT", "IN_PROGRESS");
-
-  db.prepare(
-    "INSERT INTO trainee_logs (trainee_user_id, advisor_user_id, shift_date, department, task_summary, hours, status, advisor_comment) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run(
-    8,
-    7,
-    fmt(-1),
-    "แผนกต้อนรับส่วนหน้า (Front Office)",
-    "ฝึกปฏิบัติการต้อนรับผู้เข้าพักและดำเนินการ Check-in ห้อง 302",
-    8,
-    "APPROVED",
-    "ปฏิบัติงานได้ดี มารยาทสุภาพเรียบร้อย"
-  );
 
   addAuditLog(db, 1, "SYSTEM_INIT", "DATABASE", "เริ่มต้นฐานข้อมูลโรงแรมโนราวิลล์ วิทยาลัยเทคนิคพัทลุง");
 }
