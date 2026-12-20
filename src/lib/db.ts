@@ -111,11 +111,18 @@ export function getDb(): Promise<DbAdapter> {
   if (!dbAdapterPromise) {
     dbAdapterPromise = (async () => {
       let adapter: DbAdapter;
-      const tursoUrl = process.env.TURSO_DATABASE_URL?.trim();
+      const rawUrl = process.env.TURSO_DATABASE_URL || "";
+      const tursoUrl = rawUrl.trim().replace(/^['"]|['"]$/g, "");
+      const rawToken = process.env.TURSO_AUTH_TOKEN || "";
+      const tursoToken = rawToken
+        .trim()
+        .replace(/^['"]|['"]$/g, "")
+        .replace(/^Bearer\s+/i, "")
+        .trim();
       if (tursoUrl) {
         const client = createClient({
           url: tursoUrl,
-          authToken: process.env.TURSO_AUTH_TOKEN?.trim(),
+          authToken: tursoToken || undefined,
         });
         adapter = wrapLibsqlExecutor(client, client);
         await adapter.exec("PRAGMA foreign_keys = ON;");
