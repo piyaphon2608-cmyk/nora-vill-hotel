@@ -27,6 +27,7 @@ function SettingsContent({ user }: { user: { role: string } }) {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [dbMode, setDbMode] = useState<string | null>(null);
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [includeAuditLogs, setIncludeAuditLogs] = useState(false);
@@ -40,6 +41,7 @@ function SettingsContent({ user }: { user: { role: string } }) {
         if (d) {
           if (d.last_synced_at) setLastSyncedAt(d.last_synced_at);
           if (d.counts) setCounts(d.counts);
+          if (d.dbMode) setDbMode(d.dbMode);
         }
       });
   };
@@ -162,6 +164,25 @@ function SettingsContent({ user }: { user: { role: string } }) {
         <p className="text-sm text-stone-600">
           ตั้งชื่อโรงแรม เบอร์ติดต่อ เวลาเช็กอิน–เช็กเอาต์ และอัตราค่าห้องพัก
         </p>
+        {dbMode && (
+          <div
+            className={`mt-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+              dbMode === "TURSO_CLOUD"
+                ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                : dbMode === "VERCEL_TEMP_SQLITE"
+                  ? "bg-amber-50 text-amber-800 border border-amber-200"
+                  : "bg-stone-100 text-stone-700 border border-stone-200"
+            }`}
+          >
+            <span>
+              {dbMode === "TURSO_CLOUD"
+                ? "ฐานข้อมูล: Turso Cloud (เก็บข้อมูลถาวร)"
+                : dbMode === "VERCEL_TEMP_SQLITE"
+                  ? "คำเตือน: ยังไม่ได้เชื่อม Turso Cloud — กำลังใช้ SQLite ชั่วคราว (/tmp) บน Vercel"
+                  : "ฐานข้อมูล: SQLite บนเครื่อง (Local)"}
+            </span>
+          </div>
+        )}
       </div>
 
       {saved && (

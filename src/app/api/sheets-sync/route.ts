@@ -10,6 +10,11 @@ export async function GET() {
     const { payload, webhookUrl, spreadsheetUrl, lastSyncedAt } = await buildSheetsPayload();
     return NextResponse.json({
       hasWebhook: Boolean(webhookUrl),
+      dbMode: process.env.TURSO_DATABASE_URL?.trim()
+        ? "TURSO_CLOUD"
+        : process.env.VERCEL
+          ? "VERCEL_TEMP_SQLITE"
+          : "LOCAL_SQLITE",
       google_sheets_url: webhookUrl,
       google_spreadsheet_url: spreadsheetUrl,
       last_synced_at: lastSyncedAt,
