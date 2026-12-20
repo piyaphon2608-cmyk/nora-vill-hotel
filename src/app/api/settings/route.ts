@@ -3,6 +3,9 @@ import { addAuditLog, getDb } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 
 export async function GET() {
+  const { error } = await requirePermission("settings:manage");
+  if (error) return error;
+
   const db = getDb();
   const settings = db.prepare("SELECT * FROM hotel_settings WHERE id = 1").get();
   return NextResponse.json({ settings });

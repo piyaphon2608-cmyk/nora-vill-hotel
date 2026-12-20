@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
-import { Settings, Save, RefreshCw, ExternalLink, FileSpreadsheet } from "lucide-react";
+import { Settings, Save, RefreshCw, ExternalLink, FileSpreadsheet, ShieldAlert } from "lucide-react";
 
 const DEFAULT_SPREADSHEET_URL =
   "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit";
 
-function SettingsContent() {
+function SettingsContent({ user }: { user: { role: string } }) {
+  const isAdmin = user.role === "ADMIN";
   const [form, setForm] = useState({
     hotel_name: "",
     contact_phone: "",
@@ -39,6 +40,7 @@ function SettingsContent() {
   };
 
   useEffect(() => {
+    if (!isAdmin) return;
     fetch("/api/settings")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -62,7 +64,21 @@ function SettingsContent() {
         }
       });
     loadSyncStatus();
-  }, []);
+  }, [isAdmin]);
+
+  if (!isAdmin) {
+    return (
+      <div className="max-w-xl bg-white rounded-2xl border border-red-200 p-8 shadow-sm text-center space-y-3">
+        <div className="w-12 h-12 rounded-full bg-red-50 text-[#991B1B] flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-6 h-6" />
+        </div>
+        <h1 className="text-xl font-bold text-[#991B1B]">ไม่มีสิทธิ์เข้าถึงเมนูตั้งค่าระบบ</h1>
+        <p className="text-sm text-stone-600">
+          เมนู 16. ตั้งค่าระบบ สงวนสิทธิ์เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น ตำแหน่งอื่นไม่สามารถเข้าดูหรือแก้ไขข้อมูลได้
+        </p>
+      </div>
+    );
+  }
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -311,5 +327,5 @@ function SettingsContent() {
 }
 
 export default function SettingsPage() {
-  return <DashboardShell>{() => <SettingsContent />}</DashboardShell>;
+  return <DashboardShell>{(user) => <SettingsContent user={user} />}</DashboardShell>;
 }

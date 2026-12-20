@@ -112,7 +112,6 @@ const ALL_STAFF_PERMS: Permission[] = [
   "training:approve",
   "users:manage",
   "permissions:view",
-  "settings:manage",
   "logs:view",
   "meeting:book",
   "meeting:manage",
@@ -122,7 +121,7 @@ const ALL_STAFF_PERMS: Permission[] = [
 ];
 
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
-  ADMIN: ALL_STAFF_PERMS,
+  ADMIN: [...ALL_STAFF_PERMS, "settings:manage"],
   SUPPORT: ALL_STAFF_PERMS,
   MANAGER: [
     "dashboard:view",
@@ -144,7 +143,6 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "training:view",
     "training:approve",
     "permissions:view",
-    "settings:manage",
     "meeting:book",
     "meeting:manage",
     "folio:manage",
