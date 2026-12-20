@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
-import { Settings, Save, RefreshCw, ExternalLink, FileSpreadsheet, ShieldAlert } from "lucide-react";
+import { Settings, Save, RefreshCw, ExternalLink, FileSpreadsheet, ShieldAlert, Trash2, AlertTriangle } from "lucide-react";
 
 const DEFAULT_SPREADSHEET_URL =
   "https://docs.google.com/spreadsheets/d/1_DvDTLRNv6otaOb2VGif2t_Vemp7fcQw6XoWez3rGBY/edit";
@@ -27,6 +27,11 @@ function SettingsContent({ user }: { user: { role: string } }) {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [counts, setCounts] = useState<Record<string, number> | null>(null);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [includeAuditLogs, setIncludeAuditLogs] = useState(false);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
 
   const loadSyncStatus = () => {
     fetch("/api/sheets-sync")
@@ -107,6 +112,32 @@ function SettingsContent({ user }: { user: { role: string } }) {
       setSyncError("ไม่สามารถเชื่อมต่อระบบซิงค์ได้");
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleResetCustomerData = async () => {
+    setResetting(true);
+    setResetMessage(null);
+    setResetError(null);
+    try {
+      const res = await fetch("/api/admin/reset-data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ includeAuditLogs }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setResetError(data.error || "ไม่สามารถลบข้อมูลได้");
+      } else {
+        setResetMessage(data.message || "ล้างข้อมูลเรียบร้อยแล้ว");
+        setShowResetModal(false);
+        setIncludeAuditLogs(false);
+        loadSyncStatus();
+      }
+    } catch {
+      setResetError("เกิดข้อผิดพลาดในการเชื่อมต่อระบบ");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -322,6 +353,103 @@ function SettingsContent({ user }: { user: { role: string } }) {
           )}
         </div>
       </div>
+
+      <div className="bg-white rounded-2xl border border-red-200 p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[#991B1B] flex items-center gap-2">
+              <Trash2 className="w-5 h-5 text-[#DC2626]" />
+              <span>จัดการและลบข้อมูลลูกค้า (เฉพาะผู้ดูแลระบบ)</span>
+            </h2>
+            <p className="text-xs text-stone-600 mt-0.5">
+              ล้างข้อมูลการจอง ห้องประชุม Folio รายการบัญชี การชำระเงิน งานแม่บ้าน/ซ่อม และรายงานประจำวัน พร้อมรีเซ็ตห้องพักเป็น VC
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setResetMessage(null);
+              setResetError(null);
+              setShowResetModal(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#991B1B] cursor-pointer"
+          >
+            <Trash2 className="w-4 h-4" />
+            <span>ล้างข้อมูลลูกค้าทั้งหมด</span>
+          </button>
+        </div>
+
+        {resetMessage && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">
+            {resetMessage}
+          </div>
+        )}
+        {resetError && (
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-sm">
+            {resetError}
+          </div>
+        )}
+
+        <div className="text-xs text-stone-500 bg-red-50/50 p-3 rounded-xl border border-red-100 space-y-1">
+          <p className="font-semibold text-[#991B1B]">หมายเหตุ:</p>
+          <p>• ข้อมูลห้องพัก 38 ห้อง, บัญชีพนักงาน, และตั้งค่าระบบ จะยังคงอยู่ตามเดิม</p>
+          <p>• เลขที่ Folio และรหัสการจองจะถูกรีเซ็ตให้เริ่มนับใหม่ตั้งแต่ 1</p>
+        </div>
+      </div>
+
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-red-200 space-y-4">
+            <div className="flex items-center gap-3 text-[#991B1B]">
+              <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-[#DC2626]" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base">ยืนยันการลบข้อมูลลูกค้าทั้งหมด</h3>
+                <p className="text-xs text-stone-500">การดำเนินการนี้ไม่สามารถย้อนกลับได้</p>
+              </div>
+            </div>
+
+            <div className="text-xs text-stone-600 bg-stone-50 p-3 rounded-xl border border-stone-200 space-y-1">
+              <p>ระบบจะลบข้อมูลต่อไปนี้ทั้งหมด:</p>
+              <p>• ข้อมูลการจองห้องพักและการจองห้องประชุม</p>
+              <p>• Guest Folio, Group Folio, House Folio และรายการเดินบัญชีทั้งหมด</p>
+              <p>• ประวัติการชำระเงิน งานแม่บ้าน งานซ่อมบำรุง และรายงานประจำวัน</p>
+              <p>• รีเซ็ตสถานะห้องพักทั้งหมดเป็น <strong>VC (ห้องว่างพร้อมขาย)</strong></p>
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-stone-700 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeAuditLogs}
+                onChange={(e) => setIncludeAuditLogs(e.target.checked)}
+                className="rounded border-stone-300"
+              />
+              <span>ลบประวัติการใช้งาน (Audit Log) ด้วย</span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setShowResetModal(false)}
+                className="px-4 py-2 rounded-xl border border-stone-300 text-stone-700 text-sm font-medium hover:bg-stone-50 cursor-pointer"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleResetCustomerData}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#DC2626] text-white text-sm font-semibold hover:bg-[#991B1B] disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{resetting ? "กำลังลบข้อมูล..." : "ยืนยันลบข้อมูลทั้งหมด"}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
