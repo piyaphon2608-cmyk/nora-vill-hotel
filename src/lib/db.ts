@@ -122,9 +122,12 @@ function wrapSqlite(db: DatabaseSync): DbAdapter {
 
 let dbAdapterPromise: Promise<DbAdapter> | null = null;
 let lastSheetsRestoreMs = 0;
+let lastLocalSyncMs = 0;
+let restoreInFlight: Promise<boolean> | null = null;
 
 export function markSheetsSynced() {
   lastSheetsRestoreMs = Date.now();
+  lastLocalSyncMs = Date.now();
 }
 
 export async function getDb(): Promise<DbAdapter> {
@@ -170,14 +173,23 @@ export async function getDb(): Promise<DbAdapter> {
     });
   }
   const adapter = await dbAdapterPromise;
+  const hasTurso = Boolean(
+    process.env.TURSO_DATABASE_URL?.trim() &&
+      process.env.TURSO_AUTH_TOKEN?.trim().replace(/^['"]|['"]$/g, "").startsWith("eyJ")
+  );
   if (
     process.env.VERCEL &&
-    !(process.env.TURSO_DATABASE_URL?.trim() &&
-      process.env.TURSO_AUTH_TOKEN?.trim().replace(/^['"]|['"]$/g, "").startsWith("eyJ")) &&
-    Date.now() - lastSheetsRestoreMs > 15000
+    !hasTurso &&
+    Date.now() - lastLocalSyncMs > 5000 &&
+    Date.now() - lastSheetsRestoreMs > 1500
   ) {
-    await restoreFromGoogleSheets(adapter);
-    lastSheetsRestoreMs = Date.now();
+    if (!restoreInFlight) {
+      restoreInFlight = restoreFromGoogleSheets(adapter).finally(() => {
+        lastSheetsRestoreMs = Date.now();
+        restoreInFlight = null;
+      });
+    }
+    await restoreInFlight;
   }
   return adapter;
 }
