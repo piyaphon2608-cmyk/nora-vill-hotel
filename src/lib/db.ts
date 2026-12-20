@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import bcrypt from "bcryptjs";
 
-const DATA_DIR = path.join(process.cwd(), "data");
+const DATA_DIR = process.env.VERCEL
+  ? path.join("/tmp", "noraville-data")
+  : path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "noraville.db");
 
 let dbInstance: DatabaseSync | null = null;
