@@ -3,22 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Building2, KeyRound, UserPlus, ArrowLeft, Shield } from "lucide-react";
-
-const DEMO_ACCOUNTS = [
-  { username: "admin", label: "ผู้ดูแลระบบ (Admin)", desc: "สิทธิ์เต็มครบ 17 เมนู + ดูรหัสผ่าน + ตรวจ Log" },
-  { username: "support", label: "ซัพพอร์ท (Support)", desc: "จัดการได้เกือบหมด ยกเว้นดูรหัสผ่าน และจัดการได้เฉพาะตำแหน่งที่ต่ำกว่า" },
-  { username: "manager", label: "ผู้จัดการโรงแรม", desc: "ภาพรวม ทะเบียนห้องพัก ปฏิทิน รายงานผู้บริหาร" },
-  { username: "fomanager", label: "ผู้จัดการงานส่วนหน้า", desc: "แก้ไขงานส่วนหน้าทั้งหมด + อนุมัติรายการ 6001/6002 ใน Folio" },
-  { username: "frontdesk", label: "พนักงานต้อนรับ", desc: "จองห้อง เช็กอิน-เช็กเอาต์ Guest Folio สถานะห้องพัก" },
-  { username: "nightaudit", label: "พนักงานรอบกลางคืน (Night Audit)", desc: "ตรวจบัญชี Posting ค่าห้องประจำวัน ปิดรอบวันถัดไป" },
-  { username: "housekeeping", label: "แม่บ้าน", desc: "งานแม่บ้าน (ปกติ/เร่งด่วน) และรายงานตรวจห้อง" },
-  { username: "technician", label: "ช่างซ่อมบำรุง", desc: "รับงานแจ้งซ่อม อัปเดตความคืบหน้า และรายงานซ่อม" },
-  { username: "accounting", label: "การเงินและบัญชี", desc: "รับชำระเงิน ยอดค้างชำระ และรายงานผู้บริหาร" },
-  { username: "advisor", label: "อาจารย์ที่ปรึกษา", desc: "ตรวจและอนุมัติบันทึกการฝึกงานของนักศึกษา" },
-  { username: "trainee", label: "นักศึกษาฝึกงาน", desc: "ดูปฏิทินห้องพักและส่งบันทึกฝึกงานรายวัน" },
-  { username: "guest", label: "ลูกค้า / ผู้เข้าพัก", desc: "จองห้องพักออนไลน์และดูประวัติการจองของตนเอง" },
-];
+import { KeyRound, UserPlus, ArrowLeft } from "lucide-react";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -61,32 +46,9 @@ export default function LoginPage() {
     }
   };
 
-  const quickLogin = async (demoUser: string) => {
-    setUsername(demoUser);
-    setPassword("123456");
-    setError("");
-    setLoading(true);
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: demoUser, password: "123456" }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        router.push(data.redirectTo || "/dashboard");
-        router.refresh();
-      } else {
-        setError(data.error || "เข้าสู่ระบบไม่สำเร็จ");
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#FAFAFA] flex flex-col justify-center py-10 px-4">
-      <div className="max-w-5xl mx-auto w-full space-y-6">
+      <div className="max-w-md mx-auto w-full space-y-6">
         <Link
           href="/"
           className="inline-flex items-center gap-2 text-sm text-[#991B1B] font-medium hover:underline"
@@ -95,9 +57,8 @@ export default function LoginPage() {
           กลับหน้าหลักโรงแรมโนราวิลล์
         </Link>
 
-        <div className="grid lg:grid-cols-12 gap-6 items-start">
-          {/* Login / Register Card */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-stone-200 shadow-lg p-6 sm:p-8">
+        {/* Login / Register Card */}
+        <div className="bg-white rounded-2xl border border-stone-200 shadow-lg p-6 sm:p-8">
             <div className="flex items-center gap-3 mb-6">
               <img
                 src="/nora-vill-logo.png"
@@ -236,44 +197,6 @@ export default function LoginPage() {
                 )}
               </button>
             </form>
-          </div>
-
-          {/* Demo Accounts Panel */}
-          <div className="lg:col-span-7 bg-white rounded-2xl border border-stone-200 shadow-lg p-6 sm:p-8">
-            <div className="flex items-center gap-2 text-[#991B1B] font-bold text-lg mb-1">
-              <Shield className="w-5 h-5 text-[#DC2626]" />
-              <h2>บัญชีทดสอบตามสิทธิ์บทบาท (Demo 8 Roles)</h2>
-            </div>
-            <p className="text-xs text-stone-500 mb-4">
-              คลิกที่บทบาทด้านล่างเพื่อเข้าสู่ระบบทันที (รหัสผ่านเริ่มต้นทุกบัญชีคือ{" "}
-              <code className="px-1.5 py-0.5 rounded bg-stone-100 font-mono text-stone-800">
-                123456
-              </code>
-              )
-            </p>
-
-            <div className="grid sm:grid-cols-2 gap-3">
-              {DEMO_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.username}
-                  type="button"
-                  disabled={loading}
-                  onClick={() => quickLogin(acc.username)}
-                  className="text-left p-3.5 rounded-xl border border-stone-200 bg-[#FAFAFA] hover:border-[#991B1B] hover:bg-emerald-50/40 transition group cursor-pointer"
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-[#991B1B] group-hover:underline">
-                      {acc.label}
-                    </span>
-                    <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-white border border-stone-200 text-stone-600">
-                      {acc.username}
-                    </span>
-                  </div>
-                  <div className="text-xs text-stone-600 mt-1">{acc.desc}</div>
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </div>
     </div>
