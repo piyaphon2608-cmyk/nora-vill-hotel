@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import DashboardShell, { DashboardUser } from "@/components/DashboardShell";
 import { hasPermission } from "@/lib/rbac";
-import { GraduationCap, Plus, CheckCircle2, AlertCircle, X } from "lucide-react";
+import { GraduationCap, Plus, CheckCircle2, AlertCircle, X, Trash2 } from "lucide-react";
 
 interface TraineeLog {
   id: number;
@@ -26,6 +26,7 @@ const LOG_STATUS: Record<string, { label: string; cls: string }> = {
 function TrainingContent({ user }: { user: DashboardUser }) {
   const canSubmit = hasPermission(user.role, "training:submit");
   const canApprove = hasPermission(user.role, "training:approve");
+  const isAdmin = user.role === "ADMIN";
 
   const [logs, setLogs] = useState<TraineeLog[]>([]);
   const [showNew, setShowNew] = useState(false);
@@ -90,6 +91,14 @@ function TrainingContent({ user }: { user: DashboardUser }) {
     }
   };
 
+  const deleteLog = async (id: number) => {
+    if (!confirm("ยืนยันการลบบันทึกการฝึกปฏิบัติงานรายการนี้?")) return;
+    const res = await fetch(`/api/training?id=${id}`, { method: "DELETE" });
+    if (res.ok) {
+      load();
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -141,17 +150,29 @@ function TrainingContent({ user }: { user: DashboardUser }) {
                 )}
               </div>
 
-              {canApprove && (
-                <button
-                  onClick={() => {
-                    setReviewTarget(l);
-                    setComment(l.advisor_comment || "");
-                  }}
-                  className="shrink-0 px-3.5 py-2 rounded-xl bg-[#991B1B] text-white text-xs font-semibold hover:bg-[#7F1D1D] cursor-pointer"
-                >
-                  ตรวจ / ประเมินผล
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {canApprove && (
+                  <button
+                    onClick={() => {
+                      setReviewTarget(l);
+                      setComment(l.advisor_comment || "");
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-[#991B1B] text-white text-xs font-semibold hover:bg-[#7F1D1D] cursor-pointer"
+                  >
+                    ตรวจ / ประเมินผล
+                  </button>
+                )}
+                {isAdmin && (
+                  <button
+                    onClick={() => deleteLog(l.id)}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-red-50 text-[#DC2626] border border-red-200 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                    title="ลบรายการ (เฉพาะผู้ดูแลระบบ)"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>ลบ</span>
+                  </button>
+                )}
+              </div>
             </div>
           );
         })}

@@ -1,5 +1,5 @@
 ﻿import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { addAuditLog, getDb } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 
 export async function GET() {
@@ -75,5 +75,42 @@ export async function PATCH(req: NextRequest) {
   } catch (err) {
     console.error("Approve trainee log error:", err);
     return NextResponse.json({ error: "ไม่สามารถประเมินผลฝึกงานได้" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const { user, error } = await requirePermission("training:view");
+  if (error) return error;
+
+  if (user.role !== "ADMIN") {
+    return NextResponse.json(
+      { error: "เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่สามารถลบข้อมูลได้" },
+      { status: 403 }
+    );
+  }
+
+  try {
+    const idParam = req.nextUrl.searchParams.get("id");
+    let id = idParam ? Number(idParam) : 0;
+    if (!id) {
+      const body = await req.json().catch(() => ({}));
+      id = Number(body?.id || 0);
+    }
+
+    if (!id) {
+      return NextResponse.json({ error: "ไม่พบรหัสรายการที่ต้องการลบ" }, { status: 400 });
+    }
+
+    const db = getDb();
+    const result = db.prepare("DELETE FROM trainee_logs WHERE id = ?").run(id);
+    if (result.changes === 0) {
+      return NextResponse.json({ error: "ไม่พบข้อมูลที่ต้องการลบ" }, { status: 404 });
+    }
+
+    addAuditLog(db, user.id, "DELETE_TRAINING_LOG", "TRAINING", `ลบบันทึกการฝึกงานรหัส #${id}`);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("Delete trainee log error:", err);
+    return NextResponse.json({ error: "ไม่สามารถลบข้อมูลการฝึกงานได้" }, { status: 500 });
   }
 }
