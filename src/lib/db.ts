@@ -26,19 +26,27 @@ function toLibsqlArgs(params: unknown[]): InValue[] {
 }
 
 function wrapLibsqlExecutor(executor: Client | Transaction, isRoot: Client): DbAdapter {
+  const execSql = async (sql: string, params: unknown[]) => {
+    try {
+      return await executor.execute({ sql, args: toLibsqlArgs(params) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new Error(`[SQL: ${sql.replace(/\s+/g, " ").trim().slice(0, 80)}] ${msg}`);
+    }
+  };
   const adapter: DbAdapter = {
     prepare(sql: string): DbStatement {
       return {
         async get<T = Record<string, unknown>>(...params: unknown[]): Promise<T | undefined> {
-          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          const res = await execSql(sql, params);
           return res.rows[0] ? ({ ...res.rows[0] } as unknown as T) : undefined;
         },
         async all<T = Record<string, unknown>>(...params: unknown[]): Promise<T[]> {
-          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          const res = await execSql(sql, params);
           return res.rows.map((r) => ({ ...r } as unknown as T));
         },
         async run(...params: unknown[]) {
-          const res = await executor.execute({ sql, args: toLibsqlArgs(params) });
+          const res = await execSql(sql, params);
           return {
             lastInsertRowid: res.lastInsertRowid ?? 0,
             changes: res.rowsAffected ?? 0,
